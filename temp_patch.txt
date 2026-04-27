@@ -1,0 +1,26 @@
+        self.heavy_attack_cooldown = Cooldown(1.2)
+        self.special_cooldown = Cooldown(5.0)
+        
+        # Weapon system
+        self.weapon = Weapon("sword")  # Default weapon
+        self.weapon_trail = WeaponTrail("sword")
+        self.is_attacking = False
+        self.attack_timer = 0
+        self.attack_direction = Vector2(1, 0)
+        
+        # Avatar/Animation system
+        self.avatar = PlayerAvatar(size=48)
+        self.avatar_state = "idle"  # idle, walk, attack, dodge
+        self.avatar_frame = 0
+        self.avatar_timer = 0
+        self.avatar_facing = 0  # 0-7 direction (0=right, 2=down, 4=left, 6=up)
+        
+        # Combo system
+        self.combo_count = 0
+        self.combo_timer = 0
+        self.combo_timeout = 2.0  # Seconds before combo resets
+        
+        # Level and XP
+        self.level = 1
+        self.xp = 0
+        self.xp_to_next = 100
