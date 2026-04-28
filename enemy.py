@@ -8,6 +8,205 @@ import math
 from pygame.math import Vector2
 from utils import *
 
+
+# ---- Enemy sprite cache -------------------------------------------------------
+
+_ENEMY_SPRITE_CACHE = {}
+
+
+def _shade(color, delta):
+    return tuple(max(0, min(255, c + delta)) for c in color[:3])
+
+
+def _draw_oval_shadow(surf, cx, cy, size):
+    sh = pygame.Surface((size * 2, size), pygame.SRCALPHA)
+    pygame.draw.ellipse(sh, (0, 0, 0, 110), (0, 0, size * 2, size))
+    surf.blit(sh, (cx - size, cy - size // 2))
+
+
+def _make_peasant_sprite(size, color, elite=False):
+    """Hollow peasant — hunched figure in tattered cloak."""
+    w = h = size + 24
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    cx, cy = w // 2, h // 2 + 4
+    _draw_oval_shadow(surf, cx, h - 8, size // 2 + 2)
+    # Cloak body (trapezoid-ish via polygon)
+    cloak = _shade(color, -10)
+    cloak_hi = _shade(color, 18)
+    body_pts = [
+        (cx - size // 2, cy + size // 2),
+        (cx - size // 3, cy - size // 3),
+        (cx + size // 3, cy - size // 3),
+        (cx + size // 2, cy + size // 2),
+    ]
+    pygame.draw.polygon(surf, cloak, body_pts)
+    pygame.draw.polygon(surf, _shade(color, 6), body_pts, 0)
+    # Tattered hem
+    for i in range(5):
+        x = cx - size // 2 + i * (size // 4)
+        pygame.draw.polygon(surf, cloak,
+                            [(x, cy + size // 2 - 2),
+                             (x + 4, cy + size // 2 + 6),
+                             (x + 8, cy + size // 2 - 2)])
+    # Arms
+    pygame.draw.line(surf, cloak_hi, (cx - size // 3, cy - size // 5),
+                     (cx - size // 2 - 2, cy + size // 4), max(3, size // 6))
+    pygame.draw.line(surf, cloak_hi, (cx + size // 3, cy - size // 5),
+                     (cx + size // 2 + 2, cy + size // 4), max(3, size // 6))
+    # Hooded head
+    head_r = max(5, size // 3)
+    pygame.draw.circle(surf, _shade(color, -25), (cx, cy - size // 3), head_r + 1)
+    # Glowing eyes
+    eye_y = cy - size // 3
+    pygame.draw.circle(surf, (240, 200, 80), (cx - head_r // 2, eye_y), 2)
+    pygame.draw.circle(surf, (240, 200, 80), (cx + head_r // 2, eye_y), 2)
+    if elite:
+        pygame.draw.circle(surf, COLOR_GOLD, (cx, cy - size // 3), head_r + 4, 2)
+    return surf
+
+
+def _make_archer_sprite(size, color, elite=False):
+    """Cursed archer — taller, with bow."""
+    w = h = size + 28
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    cx, cy = w // 2, h // 2 + 4
+    _draw_oval_shadow(surf, cx, h - 8, size // 2 + 2)
+    body = _shade(color, -10)
+    # Body
+    body_rect = pygame.Rect(cx - size // 3, cy - size // 4, int(size / 1.5), size // 2 + 4)
+    pygame.draw.rect(surf, body, body_rect, border_radius=3)
+    pygame.draw.rect(surf, _shade(color, 18), body_rect, 1, border_radius=3)
+    # Hood / head
+    head_r = max(5, size // 3)
+    pygame.draw.circle(surf, _shade(color, -25), (cx, cy - size // 3), head_r + 1)
+    pygame.draw.circle(surf, (220, 60, 50), (cx, cy - size // 3 + 1), 2)  # single red eye
+    # Bow (curved arc)
+    bow_color = (90, 60, 35)
+    bow_rect = pygame.Rect(cx + size // 3, cy - size // 3, size // 2, size + 6)
+    pygame.draw.arc(surf, bow_color, bow_rect, math.radians(-80), math.radians(80), 3)
+    # Bow string
+    pygame.draw.line(surf, (200, 200, 180),
+                     (bow_rect.left + 2, bow_rect.top + 4),
+                     (bow_rect.left + 2, bow_rect.bottom - 4), 1)
+    # Arrow nocked
+    pygame.draw.line(surf, (160, 130, 90),
+                     (bow_rect.left + 2, bow_rect.centery),
+                     (bow_rect.left - size // 3, bow_rect.centery), 2)
+    if elite:
+        pygame.draw.circle(surf, COLOR_GOLD, (cx, cy - size // 3), head_r + 4, 2)
+    return surf
+
+
+def _make_knight_sprite(size, color, elite=False):
+    """Knight elite — armored block with helmet, shield, and sword."""
+    w = h = size + 32
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    cx, cy = w // 2, h // 2 + 4
+    _draw_oval_shadow(surf, cx, h - 6, size // 2 + 4)
+    # Plate body
+    plate = _shade(color, -8)
+    plate_hi = _shade(color, 25)
+    body_rect = pygame.Rect(cx - size // 2, cy - size // 3, size, int(size / 1.2))
+    pygame.draw.rect(surf, plate, body_rect, border_radius=4)
+    pygame.draw.rect(surf, plate_hi, body_rect, 2, border_radius=4)
+    # Belt
+    pygame.draw.rect(surf, (50, 35, 22),
+                     (body_rect.x, body_rect.centery + 2, body_rect.width, 4))
+    # Pauldrons
+    pygame.draw.circle(surf, plate_hi, (body_rect.left + 2, body_rect.top + 4), max(4, size // 7))
+    pygame.draw.circle(surf, plate_hi, (body_rect.right - 2, body_rect.top + 4), max(4, size // 7))
+    # Helmet
+    helm_r = max(7, size // 3)
+    helm_y = cy - size // 2
+    pygame.draw.circle(surf, _shade(color, 8), (cx, helm_y), helm_r)
+    pygame.draw.circle(surf, plate_hi, (cx - 2, helm_y - 2), helm_r - 3)
+    # Visor slit
+    pygame.draw.rect(surf, (10, 10, 10), (cx - helm_r // 2, helm_y - 1, helm_r, 3))
+    # Plume on elites
+    if elite:
+        pygame.draw.polygon(surf, (200, 60, 60),
+                            [(cx, helm_y - helm_r - 6), (cx + 4, helm_y - helm_r),
+                             (cx, helm_y - helm_r), (cx - 4, helm_y - helm_r)])
+    # Shield (left)
+    pygame.draw.ellipse(surf, (90, 90, 110),
+                        (body_rect.left - 8, body_rect.top + 4, 10, body_rect.height - 6))
+    pygame.draw.ellipse(surf, (140, 140, 160),
+                        (body_rect.left - 8, body_rect.top + 4, 10, body_rect.height - 6), 1)
+    # Sword (right)
+    pygame.draw.line(surf, (220, 220, 230),
+                     (body_rect.right + 2, body_rect.top + 6),
+                     (body_rect.right + 2, body_rect.bottom + 4), 3)
+    pygame.draw.line(surf, (90, 60, 30),
+                     (body_rect.right - 1, body_rect.bottom + 2),
+                     (body_rect.right + 5, body_rect.bottom + 2), 3)
+    return surf
+
+
+def _make_abyss_sprite(size, color, elite=False):
+    """Abyss spawn — gangly, pulsing eldritch thing."""
+    w = h = size + 26
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    cx, cy = w // 2, h // 2 + 4
+    _draw_oval_shadow(surf, cx, h - 6, size // 2)
+    # Body — irregular pulsing blob
+    body = _shade(color, -10)
+    body_hi = _shade(color, 30)
+    pts = []
+    for i in range(8):
+        ang = i * (math.pi * 2 / 8)
+        r = size // 2 + (3 if i % 2 == 0 else -2)
+        pts.append((cx + math.cos(ang) * r, cy + math.sin(ang) * r))
+    pygame.draw.polygon(surf, body, pts)
+    pygame.draw.polygon(surf, body_hi, pts, 1)
+    # Single big eye
+    eye_r = max(4, size // 4)
+    pygame.draw.circle(surf, (240, 230, 220), (cx, cy - 2), eye_r)
+    pygame.draw.circle(surf, (40, 10, 10), (cx, cy - 2), eye_r - 2)
+    pygame.draw.circle(surf, (255, 255, 255), (cx + 1, cy - 3), 1)
+    # Tendrils
+    for ox in (-size // 2, -size // 4, size // 4, size // 2):
+        pygame.draw.line(surf, body, (cx + ox, cy + size // 4),
+                         (cx + ox + (ox // 2), cy + size // 2 + 2), 2)
+    if elite:
+        # Pulsing aura ring
+        pygame.draw.circle(surf, COLOR_PURPLE, (cx, cy), size // 2 + 4, 2)
+    return surf
+
+
+_ENEMY_SPRITE_BUILDERS = {
+    "hollow_peasant": _make_peasant_sprite,
+    "cursed_archer": _make_archer_sprite,
+    "knight_elite": _make_knight_sprite,
+    "abyss_spawn": _make_abyss_sprite,
+}
+
+
+def get_enemy_sprite(enemy_type, size, color, elite):
+    key = (enemy_type, size, color, bool(elite))
+    if key not in _ENEMY_SPRITE_CACHE:
+        builder = _ENEMY_SPRITE_BUILDERS.get(enemy_type, _make_peasant_sprite)
+        _ENEMY_SPRITE_CACHE[key] = builder(size, color, elite=elite)
+    return _ENEMY_SPRITE_CACHE[key]
+
+
+def get_enemy_hit_sprite(enemy_type, size, color, elite):
+    """White-flashed version of an enemy sprite (cached)."""
+    key = ("hit", enemy_type, size, color, bool(elite))
+    if key not in _ENEMY_SPRITE_CACHE:
+        base = get_enemy_sprite(enemy_type, size, color, elite).copy()
+        flash = pygame.Surface(base.get_size(), pygame.SRCALPHA)
+        flash.fill((255, 255, 255, 180))
+        base.blit(flash, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        # Rebuild as additive over the original
+        out = get_enemy_sprite(enemy_type, size, color, elite).copy()
+        out.blit(flash, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+        _ENEMY_SPRITE_CACHE[key] = out
+    return _ENEMY_SPRITE_CACHE[key]
+
+
+# ------------------------------------------------------------------------------
+
+
 class Enemy:
     def __init__(self, pos, enemy_type, difficulty_level=1):
         self.pos = Vector2(pos)
@@ -368,82 +567,73 @@ class Enemy:
     def draw(self, surface, camera_offset):
         """Draw enemy - uses surface dimensions for culling"""
         screen_pos = (self.pos.x - camera_offset.x, self.pos.y - camera_offset.y)
-        
+
         # Get surface dimensions for proper culling
         surface_width = surface.get_width()
         surface_height = surface.get_height()
-        
+
         # Check if on screen
         if screen_pos[0] < -100 or screen_pos[0] > surface_width + 100:
             return
         if screen_pos[1] < -100 or screen_pos[1] > surface_height + 100:
             return
-        
-        # Draw shadow
-        pygame.draw.ellipse(surface, (0, 0, 0, 80),
-                          (screen_pos[0] - self.size//2, screen_pos[1] + self.size//3,
-                           self.size, self.size//3))
-        
-        # Get color (flash white when hit)
-        color = COLOR_WHITE if self.hit_flash > 0 else self.color
-        
-        # Draw body with animation bob
-        bob = math.sin(self.anim_frame * math.pi / 2) * 2
-        body_y = screen_pos[1] - self.size//2 + bob
-        
-        # Elite glow
-        if self.is_elite:
-            pygame.draw.rect(surface, COLOR_GOLD,
-                           (screen_pos[0] - self.size//2 - 2, body_y - 2,
-                            self.size + 4, self.size + 4), 2)
-        
-        # Main body
-        pygame.draw.rect(surface, color,
-                        (screen_pos[0] - self.size//2, body_y, self.size, self.size))
-        
-        # Detail based on type
-        if self.type == "hollow_peasant":
-            # Tattered clothes
-            pygame.draw.rect(surface, COLOR_BROWN,
-                           (screen_pos[0] - self.size//2 + 4, body_y + self.size//2,
-                            self.size - 8, self.size//2))
-        elif self.type == "cursed_archer":
-            # Bow indicator
-            pygame.draw.rect(surface, COLOR_BROWN,
-                           (screen_pos[0] + self.size//2 - 2, body_y + 2, 4, self.size - 4))
-        elif self.type == "knight_elite":
-            # Shield
-            pygame.draw.rect(surface, COLOR_GRAY,
-                           (screen_pos[0] - self.size//2 - 4, body_y + 4, 4, self.size - 8))
-            # Helmet visor
-            pygame.draw.rect(surface, COLOR_BLACK,
-                           (screen_pos[0] - self.size//4, body_y + 4,
-                            self.size//2, self.size//4))
-        
+
+        # Body bob from anim cycle
+        bob = math.sin(self.anim_timer * 6) * 1.5
+        if self.hit_flash > 0:
+            sprite = get_enemy_hit_sprite(self.type, self.size, self.color, self.is_elite)
+        else:
+            sprite = get_enemy_sprite(self.type, self.size, self.color, self.is_elite)
+
+        sprite_x = int(screen_pos[0] - sprite.get_width() // 2)
+        sprite_y = int(screen_pos[1] - sprite.get_height() // 2 + bob)
+        surface.blit(sprite, (sprite_x, sprite_y))
+
+        # Burning effect — flickering orange tint
+        if self.burning > 0:
+            flame = pygame.Surface(sprite.get_size(), pygame.SRCALPHA)
+            flicker = 60 + random.randint(-20, 20)
+            flame.fill((255, 100, 0, flicker))
+            surface.blit(flame, (sprite_x, sprite_y), special_flags=pygame.BLEND_RGBA_ADD)
+
+        # Slowed effect — cyan tint
+        if self.slowed > 0:
+            chill = pygame.Surface(sprite.get_size(), pygame.SRCALPHA)
+            chill.fill((100, 200, 255, 50))
+            surface.blit(chill, (sprite_x, sprite_y), special_flags=pygame.BLEND_RGBA_ADD)
+
         # Health bar for elites and damaged enemies
         if self.is_elite or self.hp < self.max_hp:
             hp_pct = self.hp / self.max_hp
-            bar_width = self.size
+            bar_width = self.size + 4
             bar_height = 4
+            bar_x = screen_pos[0] - bar_width // 2
+            bar_y = sprite_y - 4
+            # Background panel with shadow
+            pygame.draw.rect(surface, (0, 0, 0, 200),
+                             (bar_x - 1, bar_y - 1, bar_width + 2, bar_height + 2))
             pygame.draw.rect(surface, COLOR_DARK_GRAY,
-                           (screen_pos[0] - bar_width//2, body_y - 8,
-                            bar_width, bar_height))
-            hp_color = COLOR_RED if hp_pct < 0.3 else COLOR_GREEN
+                             (bar_x, bar_y, bar_width, bar_height))
+            hp_color = COLOR_RED if hp_pct < 0.3 else (
+                COLOR_YELLOW if hp_pct < 0.6 else COLOR_GREEN)
             pygame.draw.rect(surface, hp_color,
-                           (screen_pos[0] - bar_width//2, body_y - 8,
-                            int(bar_width * hp_pct), bar_height))
+                             (bar_x, bar_y, int(bar_width * hp_pct), bar_height))
+            if self.is_elite:
+                pygame.draw.rect(surface, COLOR_GOLD,
+                                 (bar_x - 1, bar_y - 1, bar_width + 2, bar_height + 2), 1)
         
         # Attack windup indicator
         if self.windup_timer > 0:
             progress = 1 - (self.windup_timer / self.windup_duration)
             radius = int(10 + progress * 10)
-            pygame.draw.circle(surface, COLOR_ORANGE, (int(screen_pos[0]), int(body_y - 15)), radius, 2)
-            
+            telegraph_y = int(sprite_y - 6)
+            pygame.draw.circle(surface, COLOR_ORANGE, (int(screen_pos[0]), telegraph_y), radius, 2)
+
             # Telegraph beam for ranged enemies
             if self.behavior == "ranged_kite" and self.target:
                 # Draw line showing where projectile will go
                 beam_end = self.target.pos - camera_offset
-                start_pos = (int(screen_pos[0]), int(body_y))
+                start_pos = (int(screen_pos[0]), int(screen_pos[1]))
                 end_pos = (int(beam_end.x), int(beam_end.y))
                 
                 # Pulsing opacity based on progress
@@ -556,25 +746,30 @@ class EnemyManager:
         self.spawn_interval = max(0.5, 2.0 - (level - 1) * 0.15)
         self.max_enemies = min(100, 30 + level * 15)
     
-    def update(self, dt, player, camera_offset, particles=None, shake=None, damage_numbers=None, hit_stop=None):
+    def update(self, dt, player, camera_offset, particles=None, shake=None, damage_numbers=None, hit_stop=None, walls=None, pickups=None):
         """Update all enemies with visual effects"""
-        souls_earned = []
-        
         # Spawn enemies
         self.handle_spawning(dt, player, None, 0)
-        
-        # Get walls from world if available
-        walls = []
-        walls = []
-        
+
+        if walls is None:
+            walls = []
+
         # Update enemies
         enemies_to_remove = []
         for enemy in self.enemies:
             enemy.update(dt, player, self.enemies, walls)
-            
+
             # Check enemy death
             if not enemy.alive:
-                souls_earned.append({"amount": enemy.soul_value, "pos": enemy.pos.copy()})
+                # Spawn loot drops at the death site
+                if pickups is not None:
+                    pickups.spawn_soul(enemy.pos, enemy.soul_value)
+                    # Elites have a chance to drop health/stamina
+                    if enemy.is_elite:
+                        if random.random() < 0.35:
+                            pickups.spawn_health(enemy.pos, amount=25)
+                        if random.random() < 0.25:
+                            pickups.spawn_stamina(enemy.pos, amount=40)
                 player.gain_xp(enemy.xp_value)
                 player.kills += 1
                 enemies_to_remove.append(enemy)
@@ -623,8 +818,6 @@ class EnemyManager:
             text.update(dt)
             if not text.alive:
                 self.floating_texts.remove(text)
-        
-        return souls_earned
     
     def update_projectiles(self, dt, player):
         """Update enemy projectiles"""

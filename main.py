@@ -18,6 +18,7 @@ from boss import BossManager
 from world import World, Zone
 from upgrades import UpgradeManager, MetaUpgradeManager
 from ui import UIManager
+from pickups import PickupManager
 from utils import *
 from settings import SETTINGS
 from display_manager import DisplayManager, VIRTUAL_WIDTH, VIRTUAL_HEIGHT
@@ -71,6 +72,7 @@ class Game:
         self.damage_numbers = []  # List of DamageNumber instances
         self.hit_stop = HitStopManager()
         self.shake = ShakeManager()
+        self.pickups = PickupManager()
         
         # Game world
         self.world = None
@@ -133,6 +135,8 @@ class Game:
                 self.particles.clear()
             if hasattr(self, 'damage_numbers'):
                 self.damage_numbers.clear()
+            if hasattr(self, 'pickups'):
+                self.pickups.clear()
             
             # Create world with selected zones
             available_zones = self.save_data.get("unlocked_zones", ["cursed_forest"])
@@ -277,21 +281,19 @@ class Game:
                                               self.particles, self.damage_numbers, 
                                               self.shake, self.hit_stop)
         
-        # Update enemies with effects
-        souls_earned = self.enemy_manager.update(dt, self.player, self.camera_offset, 
-                                                 self.particles, self.shake, self.damage_numbers, 
-                                                 self.hit_stop)
-        for soul in souls_earned:
-            self.player.souls += soul["amount"]
-            self.player.run_souls += soul["amount"]
-        
-        # Update boss with effects
-        boss_souls = self.boss_manager.update(dt, self.player, self.world, 
-                                              self.particles, self.shake, self.damage_numbers,
-                                              self.hit_stop)
-        for soul in boss_souls:
-            self.player.souls += soul["amount"]
-            self.player.run_souls += soul["amount"]
+        # Update enemies with effects (passing zone walls for collision, pickups for drops)
+        zone_walls = current_zone.walls if current_zone else []
+        self.enemy_manager.update(dt, self.player, self.camera_offset,
+                                  self.particles, self.shake, self.damage_numbers,
+                                  self.hit_stop, walls=zone_walls, pickups=self.pickups)
+
+        # Update boss with effects (pickups for shower-on-death)
+        self.boss_manager.update(dt, self.player, self.world,
+                                 self.particles, self.shake, self.damage_numbers,
+                                 self.hit_stop, pickups=self.pickups)
+
+        # Update pickups (movement, magnet, collection)
+        self.pickups.update(dt, self.player, self.particles)
         
         # Player trail
         if self.player.is_dodging:
@@ -421,13 +423,16 @@ class Game:
             
             # Draw enemies
             self.enemy_manager.draw(surface, self.camera_offset)
-            
+
             # Draw boss
             self.boss_manager.draw(surface, self.camera_offset)
-            
+
             # Draw player
             self.player.draw(surface, self.camera_offset)
-            
+
+            # Draw pickups (orbs / flasks on the floor)
+            self.pickups.draw(surface, self.camera_offset)
+
             # Draw particles
             self.particles.draw(surface, self.camera_offset)
             
@@ -449,83 +454,102 @@ class Game:
             traceback.print_exc()
     
     def draw_lighting_to_surface(self, surface):
-        """Draw atmospheric lighting overlay to surface"""
+        """Atmospheric darkness mask with light cutouts and a subtle vignette."""
         if not self.player:
             return
-        
-        # Create darkness overlay
-        darkness = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
-        
-        # Base darkness color (dark blue-black for atmosphere)
-        base_alpha = 40  # Subtle darkness, not pitch black
+
         zone_type = self.world.get_current_zone().type if self.world and self.world.get_current_zone() else ZONE_FOREST
-        
-        # Different tint per zone
+
+        # Per-zone dark tint (RGB) + base darkness alpha
         if zone_type == ZONE_ABYSS:
-            darkness_color = (15, 10, 25, base_alpha + 20)  # Darker purple
+            tint, base_alpha = (8, 4, 18), 170
         elif zone_type == ZONE_KEEP:
-            darkness_color = (20, 18, 15, base_alpha)  # Brownish
+            tint, base_alpha = (14, 10, 6), 120
         else:
-            darkness_color = (15, 20, 15, base_alpha)  # Dark green
-        
-        darkness.fill(darkness_color)
-        
-        # Cut out player light
+            tint, base_alpha = (8, 14, 10), 130
+
+        darkness = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
+        darkness.fill((*tint, base_alpha))
+
+        # Helper: punch a soft circular light into the darkness (lower alpha = more light)
+        def punch_light(cx, cy, radius, falloff=0.65, light_tint=None):
+            steps = 18
+            for i in range(steps, 0, -1):
+                r = int(radius * i / steps)
+                if r <= 0:
+                    continue
+                # Alpha goes from base_alpha at the rim to ~0 at the center
+                t = (i / steps) ** falloff
+                alpha = int(base_alpha * t)
+                color = light_tint if light_tint is not None else (*tint, alpha)
+                if light_tint is not None:
+                    color = (*light_tint[:3], alpha)
+                pygame.draw.circle(darkness, color, (cx, cy), r)
+
+        # Player light
         player_screen_x = int(self.player.pos.x - self.camera_offset.x)
         player_screen_y = int(self.player.pos.y - self.camera_offset.y)
-        
-        # Main player light radius
-        light_radius = 180
-        
-        # Create gradient light (multiple circles with decreasing alpha)
-        for i in range(5):
-            radius = light_radius - i * 25
-            if radius <= 0:
-                continue
-            alpha = max(0, 255 - i * 40)
-            pygame.draw.circle(darkness, (*darkness_color[:3], alpha), 
-                             (player_screen_x, player_screen_y), radius)
-        
-        # Directional light cone (where player is facing)
+        # Use BLEND_RGBA_MIN to "carve" alpha down to zero at the bright center
+        torch = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
+        torch_radius = 320
+        for i in range(20, 0, -1):
+            r = int(torch_radius * i / 20)
+            a = int(base_alpha * (i / 20) ** 1.3)
+            pygame.draw.circle(torch, (0, 0, 0, a), (player_screen_x, player_screen_y), r)
+        darkness.blit(torch, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+
+        # Forward-facing cone — slightly extends sight in the aim direction
         if self.player.facing.length_squared() > 0:
-            cone_length = 120
-            cone_width = 60
-            
-            # Calculate cone points
             facing_angle = math.degrees(math.atan2(self.player.facing.y, self.player.facing.x))
-            
-            points = [self.player.pos - self.camera_offset]
-            for angle_offset in [-cone_width/2, 0, cone_width/2]:
-                angle = math.radians(facing_angle + angle_offset)
-                end_point = self.player.pos + Vector2(
-                    math.cos(angle) * cone_length,
-                    math.sin(angle) * cone_length
-                ) - self.camera_offset
-                points.append(end_point)
-            
-            # Draw cone gradient
-            if len(points) >= 3:
-                cone_surface = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
-                pygame.draw.polygon(cone_surface, (*darkness_color[:3], 100), 
-                                  [(int(p.x), int(p.y)) for p in points])
-                # Blend out the darkness
-                darkness.blit(cone_surface, (0, 0))
-        
-        # Boss light if active
-        if self.boss_manager.current_boss and self.boss_manager.current_boss.alive:
+            cone_length = 260
+            cone_half = 28
+            pts = [(player_screen_x, player_screen_y)]
+            for ao in (-cone_half, -cone_half / 2, 0, cone_half / 2, cone_half):
+                a = math.radians(facing_angle + ao)
+                pts.append((player_screen_x + math.cos(a) * cone_length,
+                            player_screen_y + math.sin(a) * cone_length))
+            cone_surf = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
+            pygame.draw.polygon(cone_surf, (0, 0, 0, base_alpha // 2),
+                                [(int(p[0]), int(p[1])) for p in pts])
+            # Soften the cone edge
+            try:
+                cone_surf = pygame.transform.smoothscale(
+                    pygame.transform.smoothscale(cone_surf, (VIRTUAL_WIDTH // 4, VIRTUAL_HEIGHT // 4)),
+                    (VIRTUAL_WIDTH, VIRTUAL_HEIGHT))
+            except Exception:
+                pass
+            darkness.blit(cone_surf, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+
+        # Boss eerie red glow (additive on top of darkness)
+        if self.boss_manager and self.boss_manager.current_boss and self.boss_manager.current_boss.alive:
             boss = self.boss_manager.current_boss
-            boss_screen_x = int(boss.pos.x - self.camera_offset.x)
-            boss_screen_y = int(boss.pos.y - self.camera_offset.y)
-            
-            # Eerie red glow around boss
-            for i in range(3):
-                radius = 100 - i * 25
-                alpha = max(0, 150 - i * 40)
-                pygame.draw.circle(darkness, (30, 10, 10, alpha),
-                                 (boss_screen_x, boss_screen_y), radius)
-        
-        # Apply darkness with blend
-        surface.blit(darkness, (0, 0), special_flags=pygame.BLEND_RGBA_SUB)
+            bx = int(boss.pos.x - self.camera_offset.x)
+            by = int(boss.pos.y - self.camera_offset.y)
+            glow = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
+            for i in range(6, 0, -1):
+                r = i * 30
+                pygame.draw.circle(glow, (160, 30, 30, 14), (bx, by), r)
+            surface.blit(glow, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+
+        # Apply darkness as standard alpha blend
+        surface.blit(darkness, (0, 0))
+
+        # Subtle vignette — pre-rendered once. Concentric rings, darker at edges.
+        if not hasattr(self, "_vignette_cache") or self._vignette_cache_size != (VIRTUAL_WIDTH, VIRTUAL_HEIGHT):
+            vig = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
+            cx, cy = VIRTUAL_WIDTH // 2, VIRTUAL_HEIGHT // 2
+            max_r = int(math.hypot(cx, cy))
+            steps = 40
+            ring_w = max(2, max_r // steps + 2)
+            for i in range(steps):
+                # Inner edge of vignette starts ~55% out; alpha ramps up to corners
+                t = i / (steps - 1)
+                r = int(max_r * (0.55 + 0.45 * t))
+                alpha = int((t ** 2) * 140)
+                pygame.draw.circle(vig, (0, 0, 0, alpha), (cx, cy), r, ring_w)
+            self._vignette_cache = vig
+            self._vignette_cache_size = (VIRTUAL_WIDTH, VIRTUAL_HEIGHT)
+        surface.blit(self._vignette_cache, (0, 0))
     
     def handle_events(self):
         """Process input events"""

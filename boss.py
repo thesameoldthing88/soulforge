@@ -529,34 +529,27 @@ class BossManager:
         self.current_boss = Boss(pos, boss_type)
         self.boss_defeated = False
     
-    def update(self, dt, player, world, particles=None, shake=None, damage_numbers=None, hit_stop=None):
+    def update(self, dt, player, world, particles=None, shake=None, damage_numbers=None, hit_stop=None, pickups=None):
         """Update current boss with effects"""
         if not self.current_boss:
-            return []
-        
-        souls = self.current_boss.update(dt, player)
-        
-        # Update boss telegraph/danger indicators
-        if self.current_boss.state == "windup":
-            # Show telegraph effect
-            if particles:
-                pass  # Could add telegraph particles here
-        
+            return
+
+        self.current_boss.update(dt, player)
+
         # Check defeat
         if not self.current_boss.alive:
-            self.boss_defeated = True
-            # Big screen shake on defeat
-            if shake:
-                shake.add_shake(1.0, 1.5)
-            return [{"amount": 500, "pos": self.current_boss.pos.copy()}]
-        
-        # Check summons
-        if hasattr(self.current_boss, 'summon_request'):
-            count = self.current_boss.summon_request
-            delattr(self.current_boss, 'summon_request')
-            return [{"summon": count}, {"amount": 0, "pos": self.current_boss.pos.copy()}]
-        
-        return souls
+            if not self.boss_defeated:
+                self.boss_defeated = True
+                # Big screen shake on defeat
+                if shake:
+                    shake.add_shake(1.0, 1.5)
+                # Loot shower from the boss
+                if pickups is not None:
+                    boss_pos = self.current_boss.pos
+                    pickups.spawn_soul(boss_pos, 500)
+                    pickups.spawn_health(boss_pos, amount=50)
+                    pickups.spawn_health(boss_pos, amount=50)
+                    pickups.spawn_stamina(boss_pos, amount=100)
     
     def draw(self, surface, camera_offset):
         """Draw boss"""

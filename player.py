@@ -10,152 +10,328 @@ from weapons import Weapon, WeaponTrail
 
 
 class PlayerAvatar:
-    """Pre-rendered 8-directional knight sprite - no rotation needed!"""
+    """Top-down beat-up knight: fixed body silhouette + aim-rotated sword & shield.
+
+    Replaces the old 8-directional 'sausage' rig that stretched the torso toward
+    the cursor. The body is a single rendered image (always the same orientation,
+    viewed from above), with sword and shield rotated each frame to match aim.
+    """
+
+    # Player-facing color palette — beat-up, dim, blood-stained
+    PLATE_DARK   = (38, 44, 56)
+    PLATE_MID    = (68, 78, 96)
+    PLATE_HI     = (118, 132, 158)
+    PLATE_DENT   = (20, 22, 28)
+    CLOAK_DARK   = (52, 22, 22)
+    CLOAK_MID    = (92, 44, 38)
+    CLOAK_TEAR   = (32, 14, 14)
+    LEATHER      = (60, 40, 22)
+    BLOOD        = (140, 24, 24)
+    BLOOD_DARK   = (70, 12, 12)
+    GOLD_DULL    = (130, 100, 50)
+    BLADE        = (210, 210, 220)
+    BLADE_HI     = (250, 250, 255)
+    HILT         = (90, 60, 30)
+    POMMEL       = (140, 100, 50)
+
     def __init__(self, size=48):
         self.size = size
-        # Pre-render all 8 directions for each state
-        self.sprites = {
-            "idle":   [self._create_sprite(direction, frame=0, is_attack=False) for direction in range(8)],
-            "walk":   [[self._create_sprite(direction, frame=i, is_attack=False) for i in range(6)] for direction in range(8)],
-            "attack": [[self._create_sprite(direction, frame=i, is_attack=True) for i in range(6)] for direction in range(8)]
-        }
-        self.current_frame = 0
-        self.animation_timer = 0
-        self.frame_duration = 0.1  # 100ms per frame
-        
-    def _create_sprite(self, direction, frame=0, is_attack=False):
-        """Create a sprite for a specific direction and frame"""
-        surf = pygame.Surface((self.size, self.size), pygame.SRCALPHA)
-        cx, cy = self.size // 2, self.size // 2
-        
-        # Calculate facing angle (0 = right, 2 = down, 4 = left, 6 = up)
-        angle = direction * 45
-        rad = math.radians(angle)
-        
-        # === SHADOW ===
-        pygame.draw.ellipse(surf, (0, 0, 0, 70), (cx-16, cy+14, 32, 12))
-        
-        # === LEGS (animated) ===
-        leg_offset = [0, 3, 0, -3, 0, 3][frame % 6] if frame > 0 else 0
-        
-        # Draw legs pointing in facing direction
-        leg_len = 16
-        leg1_x = cx + math.cos(rad - 0.4) * 8
-        leg1_y = cy + math.sin(rad - 0.4) * 8
-        leg2_x = cx + math.cos(rad + 0.4) * 8
-        leg2_y = cy + math.sin(rad + 0.4) * 8
-        
-        # Offset legs based on animation
-        leg1_x += math.cos(rad + 1.57) * leg_offset
-        leg1_y += math.sin(rad + 1.57) * leg_offset
-        leg2_x -= math.cos(rad + 1.57) * leg_offset
-        leg2_y -= math.sin(rad + 1.57) * leg_offset
-        
-        pygame.draw.line(surf, (45, 35, 25), (leg1_x, leg1_y), 
-                        (leg1_x + math.cos(rad) * leg_len, leg1_y + math.sin(rad) * leg_len), 7)
-        pygame.draw.line(surf, (45, 35, 25), (leg2_x, leg2_y), 
-                        (leg2_x + math.cos(rad) * leg_len, leg2_y + math.sin(rad) * leg_len), 7)
-        
-        # === TORSO (Armored) ===
-        torso_len = 18
-        torso_start = (cx - math.cos(rad) * 5, cy - math.sin(rad) * 5)
-        torso_end = (cx + math.cos(rad) * torso_len, cy + math.sin(rad) * torso_len)
-        
-        # Main armor body
-        pygame.draw.line(surf, (75, 85, 110), torso_start, torso_end, 20)
-        
-        # Chest plate highlight
-        chest_x = cx + math.cos(rad) * 8
-        chest_y = cy + math.sin(rad) * 8
-        pygame.draw.circle(surf, (100, 110, 130), (int(chest_x), int(chest_y)), 8)
-        pygame.draw.circle(surf, (160, 170, 185), (int(chest_x), int(chest_y)), 5)
-        
-        # Shoulders
-        pygame.draw.circle(surf, (85, 90, 110), 
-                          (int(cx + math.cos(rad - 0.8) * 8), int(cy + math.sin(rad - 0.8) * 8)), 6)
-        pygame.draw.circle(surf, (85, 90, 110), 
-                          (int(cx + math.cos(rad + 0.8) * 8), int(cy + math.sin(rad + 0.8) * 8)), 6)
-        
-        # === ARMS ===
-        arm_swing = [0, 4, 2, 0, -2, -4][frame % 6] if frame > 0 else 0
-        arm_angle = rad + math.radians(arm_swing * 0.5)
-        
-        # Left arm (back arm)
-        left_shoulder = (cx + math.cos(rad - 0.8) * 6, cy + math.sin(rad - 0.8) * 6)
-        left_hand = (cx + math.cos(arm_angle - 0.3) * 12, cy + math.sin(arm_angle - 0.3) * 12)
-        pygame.draw.line(surf, (70, 75, 95), left_shoulder, left_hand, 5)
-        
-        # Right arm (sword arm)
-        right_shoulder = (cx + math.cos(rad + 0.8) * 6, cy + math.sin(rad + 0.8) * 6)
-        right_hand = (cx + math.cos(arm_angle + 0.3) * 12, cy + math.sin(arm_angle + 0.3) * 12)
-        pygame.draw.line(surf, (70, 75, 95), right_shoulder, right_hand, 5)
-        
-        # === HELMET (always at the "front" of the direction) ===
-        head_x = cx + math.cos(rad) * 16
-        head_y = cy + math.sin(rad) * 16
-        pygame.draw.circle(surf, (85, 90, 105), (int(head_x), int(head_y)), 9)
-        pygame.draw.circle(surf, (60, 65, 80), (int(head_x), int(head_y)), 6)
-        
-        # Visor - perpendicular to facing
-        visor_perp_x = head_x + math.cos(rad + 1.57) * 3
-        visor_perp_y = head_y + math.sin(rad + 1.57) * 3
-        pygame.draw.rect(surf, (200, 200, 210), (int(visor_perp_x)-3, int(visor_perp_y)-2, 6, 4))
-        
-        # === SWORD ===
-        sword_hand_x = cx + math.cos(arm_angle + 0.3) * 12
-        sword_hand_y = cy + math.sin(arm_angle + 0.3) * 12
-        
-        if is_attack:
-            # Sword swing arc
-            swing_progress = frame / 5.0
-            swing_angle = rad + math.radians(70 - 140 * swing_progress)
-        else:
-            swing_angle = rad + math.radians(30)
-        
-        sword_length = 22
-        sword_end_x = sword_hand_x + math.cos(swing_angle) * sword_length
-        sword_end_y = sword_hand_y + math.sin(swing_angle) * sword_length
-        
-        # Sword blade
-        pygame.draw.line(surf, (200, 200, 210), 
-                        (sword_hand_x, sword_hand_y), 
-                        (sword_end_x, sword_end_y), 5)
-        
-        # Blade shine
-        mid_x = (sword_hand_x + sword_end_x) / 2
-        mid_y = (sword_hand_y + sword_end_y) / 2
-        pygame.draw.circle(surf, (255, 255, 255, 180), (int(mid_x), int(mid_y)), 2)
-        
-        # Hilt
-        pygame.draw.circle(surf, (120, 90, 50), (int(sword_hand_x), int(sword_hand_y)), 4)
-        
-        # Crossguard (perpendicular to sword)
-        pygame.draw.line(surf, (180, 180, 190), 
-                        (sword_hand_x + math.cos(swing_angle + 1.57) * 5, 
-                         sword_hand_y + math.sin(swing_angle + 1.57) * 5), 
-                        (sword_hand_x + math.cos(swing_angle - 1.57) * 5, 
-                         sword_hand_y + math.sin(swing_angle - 1.57) * 5), 3)
-        
+        self.body_normal = self._build_body()
+        self.body_hurt = self._tint_red(self.body_normal)
+        self.sword = self._build_sword()
+        self.shield = self._build_shield()
+
+    # ---- Body ---------------------------------------------------------------
+
+    def _build_body(self):
+        """A single top-down view of the beat-up knight."""
+        s = self.size
+        sz = s + 18
+        surf = pygame.Surface((sz, sz), pygame.SRCALPHA)
+        cx, cy = sz // 2, sz // 2
+
+        # Soft ground shadow
+        shadow = pygame.Surface((sz, 14), pygame.SRCALPHA)
+        pygame.draw.ellipse(shadow, (0, 0, 0, 130),
+                            (4, 0, sz - 8, 14))
+        surf.blit(shadow, (0, cy + s // 4 - 2))
+
+        # Tattered cloak — irregular polygon spread around the body
+        cloak_pts = []
+        # Deterministic-looking irregularity
+        radii = [s // 2 + 4, s // 2 - 2, s // 2 + 6, s // 2,
+                 s // 2 - 4, s // 2 + 5, s // 2 - 1, s // 2 + 3,
+                 s // 2 - 3, s // 2 + 7, s // 2 + 1, s // 2 - 2,
+                 s // 2 + 4, s // 2 - 5, s // 2 + 2, s // 2 - 1]
+        for i in range(16):
+            angle = math.pi * 2 * i / 16
+            r = radii[i]
+            cloak_pts.append((cx + math.cos(angle) * r,
+                              cy + math.sin(angle) * r + 1))
+        pygame.draw.polygon(surf, self.CLOAK_DARK, cloak_pts)
+        # Mid-cloak inset to give some depth
+        inner_pts = [(cx + (px - cx) * 0.78, cy + (py - cy) * 0.78)
+                     for px, py in cloak_pts]
+        pygame.draw.polygon(surf, self.CLOAK_MID, inner_pts)
+        # Slash-tear at the back-left
+        tear_pts = [
+            (cx - s // 2 + 4, cy + s // 4 - 2),
+            (cx - s // 2 - 2, cy + s // 4 + 6),
+            (cx - s // 4, cy + s // 4 + 4),
+            (cx - s // 4 + 2, cy + s // 4 - 4),
+        ]
+        pygame.draw.polygon(surf, self.CLOAK_TEAR, tear_pts)
+
+        # Plate body (round/oval, smaller than cloak)
+        body_r = s // 2 - 6
+        # Outer rim
+        pygame.draw.circle(surf, self.PLATE_DARK, (cx, cy), body_r + 1)
+        # Main plate
+        pygame.draw.circle(surf, self.PLATE_MID, (cx, cy), body_r)
+        # Subtle highlight on upper-left (light source from upper-left)
+        pygame.draw.circle(surf, self.PLATE_HI, (cx - 3, cy - 3), body_r - 3)
+        pygame.draw.circle(surf, self.PLATE_MID, (cx - 1, cy - 1), body_r - 5)
+
+        # Chest segment lines
+        pygame.draw.line(surf, self.PLATE_DARK,
+                         (cx, cy - body_r + 3), (cx, cy + body_r - 3), 1)
+        pygame.draw.arc(surf, self.PLATE_DARK,
+                        (cx - body_r + 2, cy - body_r + 2,
+                         (body_r - 2) * 2, (body_r - 2) * 2),
+                        math.radians(220), math.radians(320), 1)
+
+        # Dents (battle damage)
+        pygame.draw.circle(surf, self.PLATE_DENT, (cx + 4, cy - 2), 3)
+        pygame.draw.circle(surf, self.PLATE_DENT, (cx - 5, cy + 4), 2)
+        pygame.draw.circle(surf, self.PLATE_DENT, (cx + 2, cy + 5), 2)
+        # Sharp scratch
+        pygame.draw.line(surf, self.PLATE_DENT,
+                         (cx - body_r + 4, cy - 1), (cx - 2, cy + 4), 1)
+
+        # Belt with pouch
+        pygame.draw.rect(surf, self.LEATHER,
+                         (cx - body_r + 2, cy + 3, (body_r - 2) * 2, 3))
+        pygame.draw.rect(surf, self.GOLD_DULL,
+                         (cx - 2, cy + 3, 4, 3))  # buckle
+
+        # Pauldrons — left intact, right cracked
+        pygame.draw.circle(surf, self.PLATE_DARK, (cx - body_r + 1, cy - 1), 6)
+        pygame.draw.circle(surf, self.PLATE_HI, (cx - body_r, cy - 2), 4)
+        pygame.draw.circle(surf, self.PLATE_DARK, (cx + body_r - 1, cy - 1), 6)
+        pygame.draw.circle(surf, self.PLATE_MID, (cx + body_r, cy - 2), 4)
+        # Crack across right pauldron
+        pygame.draw.line(surf, self.PLATE_DENT,
+                         (cx + body_r - 3, cy - 4), (cx + body_r + 2, cy + 1), 2)
+        pygame.draw.line(surf, self.PLATE_DENT,
+                         (cx + body_r - 1, cy - 4), (cx + body_r + 3, cy - 1), 1)
+
+        # Helmet (top-down view): rounded dark dome with cross-shaped slit
+        helm_r = body_r - 8
+        pygame.draw.circle(surf, (28, 32, 40), (cx, cy - 1), helm_r + 1)
+        pygame.draw.circle(surf, (52, 58, 72), (cx - 1, cy - 2), helm_r)
+        pygame.draw.circle(surf, (90, 100, 120), (cx - 2, cy - 3), helm_r - 3)
+        # Visor cross
+        pygame.draw.line(surf, (8, 8, 12),
+                         (cx - 4, cy - 1), (cx + 4, cy - 1), 1)
+        pygame.draw.line(surf, (8, 8, 12),
+                         (cx, cy - 4), (cx, cy + 1), 1)
+        # Helmet rim shine
+        pygame.draw.arc(surf, (160, 170, 195),
+                        (cx - helm_r, cy - helm_r - 1, helm_r * 2, helm_r * 2),
+                        math.radians(200), math.radians(290), 1)
+
+        # Blood smears on cloak/armor
+        blood_smears = [
+            (cx + 5, cy - body_r + 3, 4),
+            (cx - 6, cy + body_r - 3, 3),
+            (cx + body_r - 1, cy + 1, 3),
+            (cx - body_r + 4, cy - body_r + 6, 2),
+        ]
+        for bx, by, br in blood_smears:
+            pygame.draw.circle(surf, self.BLOOD_DARK, (bx, by), br)
+            pygame.draw.circle(surf, self.BLOOD, (bx - 1, by - 1), max(1, br - 1))
+        # A drip running down the chest
+        pygame.draw.line(surf, self.BLOOD_DARK,
+                         (cx + 5, cy - body_r + 6), (cx + 5, cy - 1), 1)
+
         return surf
 
-    def get_sprite(self, state="idle", frame=0, direction=0):
-        """Get pre-rendered sprite for state/frame/direction"""
-        if state == "attack":
-            return self.sprites["attack"][direction % 8][frame % 6]
-        elif state == "walk":
-            return self.sprites["walk"][direction % 8][frame % 6]
+    def _tint_red(self, base):
+        """Returns a copy of `base` with a red hurt tint, preserving alpha."""
+        out = base.copy()
+        red = pygame.Surface(out.get_size(), pygame.SRCALPHA)
+        red.fill((220, 70, 70, 130))
+        out.blit(red, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        # Add a faint additive flash so it pops
+        flash = pygame.Surface(out.get_size(), pygame.SRCALPHA)
+        flash.fill((100, 0, 0, 80))
+        out.blit(flash, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+        return out
+
+    # ---- Weapons ------------------------------------------------------------
+
+    def _build_sword(self):
+        """Sword sprite: hilt at sprite center, blade extending right.
+        Rotated each frame to track aim. Notched and bloodstained."""
+        w, h = 56, 16
+        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        cx, cy = w // 2, h // 2  # hilt anchor
+
+        # Pommel (left of hilt)
+        pygame.draw.circle(surf, self.POMMEL, (cx - 9, cy), 4)
+        pygame.draw.circle(surf, (200, 160, 80), (cx - 9, cy - 1), 2)
+
+        # Grip
+        pygame.draw.line(surf, self.HILT, (cx - 7, cy), (cx, cy), 5)
+        # Grip wraps
+        for ox in (-5, -3, -1):
+            pygame.draw.line(surf, (40, 25, 12),
+                             (cx + ox, cy - 2), (cx + ox, cy + 2), 1)
+
+        # Crossguard
+        pygame.draw.line(surf, (180, 170, 150),
+                         (cx + 1, cy - 6), (cx + 1, cy + 6), 3)
+        pygame.draw.line(surf, (220, 215, 200),
+                         (cx + 1, cy - 5), (cx + 1, cy - 2), 1)
+
+        # Blade — tapered polygon from cross to tip
+        tip_x = w - 2
+        blade_pts = [
+            (cx + 3, cy - 4),
+            (tip_x - 4, cy - 2),
+            (tip_x, cy),
+            (tip_x - 4, cy + 2),
+            (cx + 3, cy + 4),
+        ]
+        pygame.draw.polygon(surf, self.BLADE, blade_pts)
+        # Center fuller (groove)
+        pygame.draw.line(surf, (160, 160, 175),
+                         (cx + 5, cy), (tip_x - 5, cy), 1)
+        # Sharp top edge highlight
+        pygame.draw.line(surf, self.BLADE_HI,
+                         (cx + 4, cy - 3), (tip_x - 5, cy - 1), 1)
+
+        # Battle scars on the blade
+        pygame.draw.line(surf, (110, 110, 130), (cx + 12, cy - 2), (cx + 14, cy - 1), 1)
+        pygame.draw.line(surf, (110, 110, 130), (cx + 22, cy + 1), (cx + 24, cy + 2), 1)
+        # Notch
+        pygame.draw.line(surf, (40, 40, 50), (cx + 18, cy - 4), (cx + 19, cy - 3), 1)
+
+        # Bloodstain near the hilt
+        pygame.draw.line(surf, self.BLOOD_DARK, (cx + 6, cy - 1), (cx + 9, cy - 2), 1)
+        pygame.draw.line(surf, self.BLOOD, (cx + 6, cy + 1), (cx + 11, cy + 2), 1)
+
+        return surf
+
+    def _build_shield(self):
+        """Battle-worn round shield. Default orientation: face pointing right."""
+        w, h = 22, 28
+        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        cx, cy = w // 2, h // 2
+
+        # Outer rim
+        pygame.draw.ellipse(surf, (32, 24, 16), (0, 0, w, h))
+        # Wood face
+        pygame.draw.ellipse(surf, (90, 60, 30), (2, 2, w - 4, h - 4))
+        # Plank lines
+        pygame.draw.line(surf, (60, 38, 18), (cx - 4, 4), (cx - 4, h - 4), 1)
+        pygame.draw.line(surf, (60, 38, 18), (cx + 4, 4), (cx + 4, h - 4), 1)
+        # Iron boss in center
+        pygame.draw.circle(surf, (60, 65, 75), (cx, cy), 5)
+        pygame.draw.circle(surf, (110, 115, 130), (cx - 1, cy - 1), 3)
+        # Battle damage — dent on top edge
+        pygame.draw.polygon(surf, (40, 24, 12),
+                            [(cx - 2, 1), (cx + 2, 4), (cx + 5, 1), (cx + 1, 0)])
+        # Long gash
+        pygame.draw.line(surf, (40, 24, 12), (3, h // 3), (cx - 1, h - 6), 2)
+        # Rim highlight
+        pygame.draw.arc(surf, (180, 140, 80),
+                        (1, 1, w - 2, h - 2),
+                        math.radians(190), math.radians(280), 1)
+        # Blood streak
+        pygame.draw.line(surf, self.BLOOD_DARK,
+                         (cx + 3, cy + 3), (cx + 1, h - 5), 1)
+
+        return surf
+
+    # ---- Drawing ------------------------------------------------------------
+
+    def draw(self, surface, screen_pos, aim_angle_deg,
+             vel_mag=0.0, is_attacking=False, attack_t=0.0,
+             is_dodging=False, dodge_t=0.0, hurt_flash=False,
+             time_ms=0):
+        """Render the full hero.
+
+        screen_pos:    (x, y) center of player on screen
+        aim_angle_deg: facing angle (0 = right, 90 = down, pygame screen-space)
+        vel_mag:       movement speed (used for walk bob)
+        is_attacking:  in mid-attack
+        attack_t:      0..1 progress through attack (1 = end)
+        is_dodging:    currently rolling
+        dodge_t:       0..1 progress through dodge
+        hurt_flash:    apply hurt tint
+        time_ms:       monotonic millis (for breathing/idle anim)
+        """
+        body = self.body_hurt if hurt_flash else self.body_normal
+
+        # Subtle vertical bob — breathing when idle, bouncier when walking
+        if vel_mag > 100 and not is_dodging:
+            bob = int(math.sin(time_ms / 90) * 2)
         else:
-            return self.sprites["idle"][direction % 8]
-            sprite = new_surf
-        return sprite
-    
-    def update(self, dt):
-        """Update animation frame"""
-        self.animation_timer += dt
-        if self.animation_timer >= self.frame_duration:
-            self.animation_timer = 0
-            self.current_frame = (self.current_frame + 1) % 6
-        return self.current_frame
+            bob = int(math.sin(time_ms / 600) * 1)
+
+        # Dodge: spin the whole body during the roll
+        spin_deg = 0
+        if is_dodging:
+            spin_deg = (1 - dodge_t) * 360
+            body = pygame.transform.rotate(body, spin_deg)
+            bob = int(math.sin(dodge_t * math.pi) * 4)  # arc through the air
+
+        body_rect = body.get_rect(center=(screen_pos[0], screen_pos[1] + bob))
+        surface.blit(body, body_rect)
+
+        if is_dodging:
+            # Hands are tucked during the roll — skip weapon draws
+            return
+
+        # Aim geometry
+        rad = math.radians(aim_angle_deg)
+        forward = (math.cos(rad), math.sin(rad))
+        # "Right" of the aim direction (player's right hand side)
+        right = (math.cos(rad + math.pi / 2), math.sin(rad + math.pi / 2))
+        # "Left" of the aim direction (shield hand)
+        left = (math.cos(rad - math.pi / 2), math.sin(rad - math.pi / 2))
+
+        body_cx = screen_pos[0]
+        body_cy = screen_pos[1] + bob
+
+        # Shield: held in the left hand, slightly forward
+        shield_para = 4
+        shield_perp = 13
+        shield_x = body_cx + forward[0] * shield_para + left[0] * shield_perp
+        shield_y = body_cy + forward[1] * shield_para + left[1] * shield_perp
+        shield_rot = pygame.transform.rotate(self.shield, -aim_angle_deg)
+        shield_rect = shield_rot.get_rect(center=(shield_x, shield_y))
+        surface.blit(shield_rot, shield_rect)
+
+        # Sword: held in the right hand. During attack the blade swings 150°
+        # across the aim direction (-75° to +75° relative to aim).
+        sword_para = 8
+        sword_perp = 11
+        sword_x = body_cx + forward[0] * sword_para + right[0] * sword_perp
+        sword_y = body_cy + forward[1] * sword_para + right[1] * sword_perp
+
+        if is_attacking:
+            # Use ease-in-out for a meatier swing
+            t = max(0.0, min(1.0, attack_t))
+            ease = (1 - math.cos(t * math.pi)) / 2
+            sword_offset_deg = -75 + ease * 150
+        else:
+            sword_offset_deg = 35  # resting low-guard
+        sword_angle = aim_angle_deg + sword_offset_deg
+        sword_rot = pygame.transform.rotate(self.sword, -sword_angle)
+        sword_rect = sword_rot.get_rect(center=(sword_x, sword_y))
+        surface.blit(sword_rot, sword_rect)
 
 
 class Player:
@@ -191,20 +367,17 @@ class Player:
         self.attack_cooldown = Cooldown(0.4)
         self.heavy_attack_cooldown = Cooldown(1.2)
         self.special_cooldown = Cooldown(5.0)
-        
+
         # Weapon system
         self.weapon = Weapon("sword")  # Default weapon
         self.weapon_trail = WeaponTrail("sword")
         self.is_attacking = False
         self.attack_timer = 0
+        self.attack_total = 0.25  # Initial duration; updated when an attack starts
         self.attack_direction = Vector2(1, 0)
-        
-        # Avatar/Animation system
+
+        # Avatar (top-down beat-up knight; aim-rotated weapons)
         self.avatar = PlayerAvatar(size=48)
-        self.avatar_state = "idle"  # idle, walk, attack, dodge
-        self.avatar_frame = 0
-        self.avatar_timer = 0
-        self.avatar_facing = 0  # 0-7 direction (0=right, 2=down, 4=left, 6=up)
         
         # Combo system
         self.combo_count = 0
@@ -398,6 +571,7 @@ class Player:
         """Perform melee attack with weapon system"""
         self.is_attacking = True
         self.attack_timer = 0.25 / self.weapon.get_attack_speed()
+        self.attack_total = self.attack_timer
         
         # Start weapon trail
         self.weapon_trail.start(self.pos, self.facing)
@@ -424,6 +598,7 @@ class Player:
         if self.stamina >= 30:
             self.is_attacking = True
             self.attack_timer = 0.5 / self.weapon.get_attack_speed()
+            self.attack_total = self.attack_timer
             self.heavy_attack_cooldown.start()
             self.stamina -= 30
             
@@ -560,56 +735,46 @@ class Player:
             self.hp += hp_increase
     
     def draw(self, surface, camera_offset):
-        """Draw the player using animated avatar"""
-        screen_pos = (int(self.pos.x - camera_offset.x), int(self.pos.y - camera_offset.y))
-        
-        # Update avatar animation
-        self.avatar_timer += 0.016  # Assume ~60fps
-        if self.avatar_timer >= 0.1:  # 100ms per frame
-            self.avatar_timer = 0
-            if self.avatar_state == "attack":
-                self.avatar_frame += 1
-                if self.avatar_frame >= 6:
-                    self.avatar_frame = 0
-                    self.avatar_state = "idle"
-            elif self.avatar_state == "walk":
-                self.avatar_frame = (self.avatar_frame + 1) % 6
-        
-        # Determine avatar state
-        if self.is_attacking:
-            self.avatar_state = "attack"
-        elif self.vel.length_squared() > 100:
-            self.avatar_state = "walk"
-        else:
-            self.avatar_state = "idle"
-        
-        # Calculate facing direction (0-7, where 0=right, 2=down, 4=left, 6=up)
+        """Draw the player using the new beat-up knight avatar."""
+        screen_pos = (int(self.pos.x - camera_offset.x),
+                      int(self.pos.y - camera_offset.y))
+
+        # Aim angle from facing vector (pygame screen-space: 0=right, 90=down)
+        aim_angle = 0.0
         if self.facing.length_squared() > 0:
-            angle = math.degrees(math.atan2(self.facing.y, self.facing.x))
-            # Convert angle to 8-direction (0-7)
-            self.avatar_facing = int((angle + 360 + 22.5) / 45) % 8
-        
-        # Get the appropriate sprite
-        sprite = self.avatar.get_sprite(
-            self.avatar_state, 
-            self.avatar_frame, 
-            self.avatar_facing
+            aim_angle = math.degrees(math.atan2(self.facing.y, self.facing.x))
+
+        # Attack progress (0..1) — attack_timer counts DOWN from attack_total
+        if self.is_attacking and self.attack_total > 0:
+            attack_t = 1.0 - max(0.0, self.attack_timer / self.attack_total)
+        else:
+            attack_t = 0.0
+
+        # Dodge progress (0..1) — dodge_duration_timer counts down from dodge_duration
+        dodge_t = 0.0
+        if self.is_dodging and self.dodge_duration > 0:
+            cur = getattr(self, "dodge_duration_timer", 0)
+            dodge_t = 1.0 - max(0.0, cur / self.dodge_duration)
+
+        # Hurt flash: blink red briefly after taking damage
+        hurt_flash = (self.invuln_timer > 0
+                      and not self.is_dodging
+                      and int(self.invuln_timer * 10) % 2 == 1)
+
+        self.avatar.draw(
+            surface, screen_pos, aim_angle,
+            vel_mag=self.vel.length(),
+            is_attacking=self.is_attacking,
+            attack_t=attack_t,
+            is_dodging=self.is_dodging,
+            dodge_t=dodge_t,
+            hurt_flash=hurt_flash,
+            time_ms=pygame.time.get_ticks(),
         )
-        
-        # Apply invulnerability flash
-        if self.invuln_timer > 0 and int(self.invuln_timer * 10) % 2 == 1:
-            # Flash white when hit
-            flash_sprite = sprite.copy()
-            flash_sprite.fill((255, 255, 255, 128), special_flags=pygame.BLEND_RGBA_ADD)
-            sprite = flash_sprite
-        
-        # Draw the avatar sprite centered on player
-        surface.blit(sprite, (screen_pos[0] - self.avatar.size//2, 
-                            screen_pos[1] - self.avatar.size//2))
-        
-        # Draw weapon trail (behind/around player)
+
+        # Draw weapon trail (the swing arc)
         self.weapon_trail.update(0.016)
-        self.weapon_trail.draw(surface, camera_offset, self.pos, self.facing, self.weapon.data["color"])
+        self.weapon_trail.draw(surface, camera_offset)
         
         # Draw combo counter
         if self.combo_count > 1 and self.combo_timer > 0:
@@ -620,16 +785,7 @@ class Player:
             combo_pos = (screen_pos[0], screen_pos[1] - self.avatar.size - 10)
             surface.blit(text_surf, (combo_pos[0] - text_surf.get_width()//2, combo_pos[1]))
         
-        # Draw direction indicator (subtle arrow)
-        indicator_end = (screen_pos[0] + self.facing.x * 15, 
-                        screen_pos[1] + self.facing.y * 15 - self.avatar.size//3)
-        pygame.draw.line(surface, COLOR_GRAY, 
-                        (screen_pos[0], screen_pos[1] - self.avatar.size//2 - 5),
-                        indicator_end, 2)
-        indicator_end = screen_pos + self.facing * 20
-        pygame.draw.line(surface, COLOR_GRAY, 
-                        (screen_pos[0] - 2, screen_pos[1] - self.size//2 - 5),
-                        (indicator_end.x - 2, indicator_end.y - self.size//2 - 5), 2)
+        # (Removed buggy direction indicator — facing is already conveyed by 8-dir sprite)
 
 # Define COLOR_BROWN for weapon handle
 COLOR_BROWN = (139, 119, 101)

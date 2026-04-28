@@ -93,59 +93,112 @@ class UIManager:
     
     def draw_hud(self, surface, player, run_time, difficulty_level):
         """Draw in-game HUD"""
-        # Health bar (top left)
+        # ---- Top-left status panel (HP + stamina) ----
+        panel_x, panel_y = 16, 16
+        panel_w, panel_h = 290, 78
+        # Panel background with soft border
+        panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
+        panel.fill((10, 10, 15, 180))
+        pygame.draw.rect(panel, (60, 50, 35, 220), panel.get_rect(), 2, border_radius=4)
+        surface.blit(panel, (panel_x, panel_y))
+
+        # HP bar
         hp_bar_width = 250
-        hp_bar_height = 25
-        hp_x = 20
-        hp_y = 20
-        
-        # HP background
-        pygame.draw.rect(surface, COLOR_DARK_GRAY, (hp_x, hp_y, hp_bar_width, hp_bar_height))
-        
-        # HP fill
+        hp_bar_height = 22
+        hp_x = panel_x + 20
+        hp_y = panel_y + 12
+        # Background trough
+        pygame.draw.rect(surface, (20, 18, 18), (hp_x - 1, hp_y - 1, hp_bar_width + 2, hp_bar_height + 2),
+                         border_radius=3)
+        pygame.draw.rect(surface, (50, 30, 30), (hp_x, hp_y, hp_bar_width, hp_bar_height), border_radius=3)
+        # Fill — gradient from base to highlight
         hp_pct = player.hp / max(player.max_hp, 1)
         fill_width = int(hp_bar_width * hp_pct)
-        hp_color = COLOR_RED if hp_pct < 0.3 else COLOR_GREEN
-        pygame.draw.rect(surface, hp_color, (hp_x, hp_y, fill_width, hp_bar_height))
-        
+        if fill_width > 0:
+            base = (180, 40, 40) if hp_pct < 0.3 else (60, 160, 70)
+            hi = (240, 90, 90) if hp_pct < 0.3 else (130, 220, 130)
+            pygame.draw.rect(surface, base, (hp_x, hp_y, fill_width, hp_bar_height), border_radius=3)
+            pygame.draw.rect(surface, hi, (hp_x, hp_y, fill_width, hp_bar_height // 2), border_radius=3)
+        # Border
+        pygame.draw.rect(surface, (140, 110, 60), (hp_x, hp_y, hp_bar_width, hp_bar_height), 1, border_radius=3)
         # HP text
-        hp_text = f"{int(player.hp)}/{player.max_hp} HP"
-        draw_text(surface, hp_text, (hp_x + 10, hp_y + 2), 24, COLOR_WHITE, shadow=True)
-        
-        # Stamina bar (below HP)
-        stam_y = hp_y + hp_bar_height + 5
-        pygame.draw.rect(surface, COLOR_DARK_GRAY, (hp_x, stam_y, hp_bar_width, 14))
+        hp_text = f"{int(player.hp)} / {player.max_hp}"
+        draw_text(surface, hp_text, (hp_x + hp_bar_width // 2, hp_y + 2),
+                  22, COLOR_WHITE, center=True, shadow=True)
+
+        # Stamina bar
+        stam_h = 10
+        stam_y = hp_y + hp_bar_height + 6
+        pygame.draw.rect(surface, (18, 18, 14), (hp_x - 1, stam_y - 1, hp_bar_width + 2, stam_h + 2),
+                         border_radius=2)
+        pygame.draw.rect(surface, (40, 36, 20), (hp_x, stam_y, hp_bar_width, stam_h), border_radius=2)
         stam_pct = player.stamina / player.max_stamina
-        pygame.draw.rect(surface, COLOR_YELLOW, (hp_x, stam_y, int(hp_bar_width * stam_pct), 14))
+        sw = int(hp_bar_width * stam_pct)
+        if sw > 0:
+            pygame.draw.rect(surface, (210, 180, 50), (hp_x, stam_y, sw, stam_h), border_radius=2)
+            pygame.draw.rect(surface, (250, 220, 110), (hp_x, stam_y, sw, stam_h // 2), border_radius=2)
         
-        # Souls (top right)
+        # ---- Top-right panel (Souls + Level + XP) ----
+        right_panel_w, right_panel_h = 230, 78
+        right_panel_x = self.screen_width - right_panel_w - 16
+        right_panel_y = 16
+        rp = pygame.Surface((right_panel_w, right_panel_h), pygame.SRCALPHA)
+        rp.fill((10, 10, 15, 180))
+        pygame.draw.rect(rp, (60, 50, 35, 220), rp.get_rect(), 2, border_radius=4)
+        surface.blit(rp, (right_panel_x, right_panel_y))
+
+        # Souls (large, glowing)
         souls_text = f"☠ {int(player.souls)}"
-        draw_text(surface, souls_text, (self.screen_width - 20, 25), 32, COLOR_GOLD, center=False)
-        draw_text(surface, souls_text, (self.screen_width - 20, 25), 32, COLOR_GOLD, center=False)
-        
-        # Level
-        level_text = f"Lv {player.level}"
-        draw_text(surface, level_text, (self.screen_width - 20, 55), 24, COLOR_WHITE)
-        
-        # XP bar (under level)
-        xp_bar_width = 150
+        souls_font = pygame.font.Font(None, 36)
+        souls_surf = souls_font.render(souls_text, True, COLOR_GOLD)
+        sx = right_panel_x + right_panel_w - souls_surf.get_width() - 14
+        sy = right_panel_y + 8
+        glow = souls_font.render(souls_text, True, (90, 60, 0))
+        surface.blit(glow, (sx + 2, sy + 2))
+        surface.blit(souls_surf, (sx, sy))
+
+        # Level + XP bar
+        level_text = f"LV {player.level}"
+        lv_surf = pygame.font.Font(None, 24).render(level_text, True, COLOR_WHITE)
+        lv_x = right_panel_x + 14
+        lv_y = right_panel_y + right_panel_h - 28
+        surface.blit(lv_surf, (lv_x, lv_y))
+        xp_bar_x = lv_x + lv_surf.get_width() + 8
+        xp_bar_y = lv_y + 6
+        xp_bar_w = right_panel_x + right_panel_w - 14 - xp_bar_x
+        xp_bar_h = 10
         xp_pct = player.xp / max(player.xp_to_next, 1)
-        xp_y = 80
-        pygame.draw.rect(surface, COLOR_DARK_GRAY, 
-                        (self.screen_width - xp_bar_width - 20, xp_y, xp_bar_width, 10))
-        pygame.draw.rect(surface, COLOR_PURPLE,
-                        (self.screen_width - xp_bar_width - 20, xp_y, int(xp_bar_width * xp_pct), 10))
-        
-        # Timer (top center)
+        pygame.draw.rect(surface, (20, 14, 28), (xp_bar_x - 1, xp_bar_y - 1, xp_bar_w + 2, xp_bar_h + 2),
+                         border_radius=2)
+        pygame.draw.rect(surface, (35, 24, 50), (xp_bar_x, xp_bar_y, xp_bar_w, xp_bar_h), border_radius=2)
+        xw = int(xp_bar_w * xp_pct)
+        if xw > 0:
+            pygame.draw.rect(surface, (140, 70, 200), (xp_bar_x, xp_bar_y, xw, xp_bar_h), border_radius=2)
+            pygame.draw.rect(surface, (200, 130, 240), (xp_bar_x, xp_bar_y, xw, xp_bar_h // 2),
+                             border_radius=2)
+
+        # ---- Top-center timer + difficulty ----
         minutes = int(run_time) // 60
         seconds = int(run_time) % 60
         timer_text = f"{minutes:02d}:{seconds:02d}"
-        draw_text(surface, timer_text, (self.screen_width // 2, 25), 36, COLOR_WHITE, center=True)
-        
-        # Difficulty indicator
-        diff_text = f"DIFFICULTY: {difficulty_level}"
+        timer_font = pygame.font.Font(None, 38)
+        timer_surf = timer_font.render(timer_text, True, COLOR_WHITE)
+        tw, th = timer_surf.get_width(), timer_surf.get_height()
+        tc_x = self.screen_width // 2 - tw // 2 - 16
+        tc_y = 12
+        tc_panel = pygame.Surface((tw + 32, 60), pygame.SRCALPHA)
+        tc_panel.fill((10, 10, 15, 180))
+        pygame.draw.rect(tc_panel, (60, 50, 35, 220), tc_panel.get_rect(), 2, border_radius=4)
+        surface.blit(tc_panel, (tc_x, tc_y))
+        # Shadow + main text
+        shadow = timer_font.render(timer_text, True, (0, 0, 0))
+        surface.blit(shadow, (self.screen_width // 2 - tw // 2 + 2, tc_y + 8 + 2))
+        surface.blit(timer_surf, (self.screen_width // 2 - tw // 2, tc_y + 8))
+
+        # Difficulty
+        diff_text = f"DIFFICULTY {difficulty_level}"
         diff_color = COLOR_GREEN if difficulty_level <= 3 else COLOR_YELLOW if difficulty_level <= 6 else COLOR_RED
-        draw_text(surface, diff_text, (self.screen_width // 2, 55), 20, diff_color, center=True)
+        draw_text(surface, diff_text, (self.screen_width // 2, tc_y + 42), 18, diff_color, center=True)
         
         # Dodge cooldown indicator
         if not player.dodge_timer <= 0:
