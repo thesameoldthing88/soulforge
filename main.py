@@ -11,7 +11,6 @@ import math
 import random
 from pygame.math import Vector2
 
-# Import game modules
 from player import Player
 from enemy import EnemyManager
 from boss import BossManager
@@ -73,6 +72,14 @@ class Game:
         self.hit_stop = HitStopManager()
         self.shake = ShakeManager()
         self.pickups = PickupManager()
+        self.transition = ScreenTransition(duration=0.4)
+        
+        # Footstep dust timer
+        self.footstep_timer = 0
+        self.footstep_interval = 0.12
+        
+        # Menu ember particles
+        self.menu_embers = []
         
         # Game world
         self.world = None
@@ -126,17 +133,17 @@ class Game:
             json.dump(self.save_data, f, indent=2)
     
     def start_new_run(self, zone_chain=None):
-        """Initialize a new run with error handling"""
+        """Initialize a new run with error handling (with fade)."""
+        if not self.transition.is_transitioning:
+            self.transition.start_fade_out(lambda zc=zone_chain: self._do_start_run(zc), duration=0.3)
+    
+    def _do_start_run(self, zone_chain=None):
         try:
             print("Starting new run...")
             
             # Clear effects from previous run
-            if hasattr(self, 'particles'):
-                self.particles.clear()
-            if hasattr(self, 'damage_numbers'):
-                self.damage_numbers.clear()
-            if hasattr(self, 'pickups'):
-                self.pickups.clear()
+            self.particles.clear()
+            self.damage_numbers.clear()
             
             # Create world with selected zones
             available_zones = self.save_data.get("unlocked_zones", ["cursed_forest"])
@@ -176,23 +183,38 @@ class Game:
             print(f"ERROR starting run: {e}")
             import traceback
             traceback.print_exc()
-            # Stay in hub if error
             self.state = STATE_HUB
         
     def enter_hub(self):
-        """Enter the hub world for meta progression"""
+        """Enter the hub world for meta progression (with fade)."""
+        if not self.transition.is_transitioning:
+            self.transition.start_fade_out(lambda: self._do_enter_hub(), duration=0.3)
+    
+    def _do_enter_hub(self):
         self.state = STATE_HUB
         self.player = None
         self.world = None
         self.enemy_manager = None
         self.boss_manager = None
+        self.particles.clear()
+        self.damage_numbers.clear()
     
     def update(self, dt):
         """Main update loop"""
+        # Update screen transition
+        self.transition.update(dt)
+        
         if self.state == STATE_PLAYING:
             self.update_playing(dt)
         elif self.state == STATE_HUB:
             self.update_hub(dt)
+        
+        # Update menu embers
+        if self.state == STATE_MENU:
+            self.update_menu_embers(dt)
+        
+        # Update UI notifications
+        self.ui.update(dt)
     
     def update_playing(self, dt):
         """Update gameplay state with visual effects"""
@@ -231,6 +253,13 @@ class Game:
         # Get current zone
         current_zone = self.world.get_current_zone()
         
+        # Set ambient zone for particles
+        if current_zone:
+            self.particles.set_ambient_zone(current_zone.type)
+            self.particles._camera_offset = self.camera_offset
+            self.particles._surface_w = VIRTUAL_WIDTH
+            self.particles._surface_h = VIRTUAL_HEIGHT
+        
         # Update player with effects
         self.player.particles = self.particles  # Give player access to particles
         self.player.shake = self.shake  # Give player access to shake
@@ -240,6 +269,15 @@ class Game:
         mouse_pos = pygame.mouse.get_pos()
         self.player.update(dt, keys, mouse_buttons, mouse_pos, self.camera_offset, 
                           current_zone.walls if current_zone else [])
+        
+        # Player footstep dust when moving
+        if self.player.vel.length() > 100 and not self.player.is_dodging:
+            self.footstep_timer -= dt
+            if self.footstep_timer <= 0:
+                self.footstep_timer = self.footstep_interval
+                self.particles.emit_footstep_dust(self.player.pos, self.player.vel)
+        else:
+            self.footstep_timer = 0
         
         # Update camera to follow player with smooth lerp
         target_x = self.player.pos.x - self.screen_width // 2
@@ -340,6 +378,10 @@ class Game:
     
     def game_over(self):
         """Handle player death"""
+        # Spawn blood pool at death site
+        self.particles.emit_death_burst(self.player.pos, self.player.color, count=30)
+        self.particles.emit_blood_pool(self.player.pos, size=28)
+        
         # Bank souls (keep 50%)
         banked = int(self.player.run_souls * 0.5)
         self.save_data["banked_souls"] += banked
@@ -384,13 +426,16 @@ class Game:
             elif self.state == STATE_HUB:
                 self.ui.draw_hub(virtual_surface, self.save_data, self.meta_upgrades)
             elif self.state == STATE_MENU:
-                self.ui.draw_menu(virtual_surface)
+                self.draw_menu(virtual_surface)
             elif self.state == STATE_GAME_OVER:
                 self.draw_playing_to_surface(virtual_surface)
                 self.ui.draw_game_over(virtual_surface)
             elif self.state == STATE_VICTORY:
                 self.draw_playing_to_surface(virtual_surface)
                 self.ui.draw_victory(virtual_surface)
+            
+            # Screen transition overlay
+            self.transition.draw(virtual_surface)
             
             # Scale virtual screen to native resolution
             self.display.end_frame(self.screen)
@@ -417,6 +462,9 @@ class Game:
             # Draw world (floor, walls, obstacles)
             self.world.draw(surface, self.camera_offset, self.world.current_zone_idx)
             
+            # Draw blood pools (underneath entities)
+            self.particles.draw_blood_pools_only(surface, self.camera_offset)
+            
             # Draw damage numbers
             for dn in self.damage_numbers:
                 dn.draw(surface, self.camera_offset)
@@ -433,7 +481,7 @@ class Game:
             # Draw pickups (orbs / flasks on the floor)
             self.pickups.draw(surface, self.camera_offset)
 
-            # Draw particles
+            # Draw particles (sparks, trails, etc.)
             self.particles.draw(surface, self.camera_offset)
             
             # Draw lighting overlay
@@ -441,6 +489,13 @@ class Game:
             
             # Draw UI (HUD, upgrade screen, etc.)
             self.ui.draw_hud(surface, self.player, self.run_elapsed, self.difficulty_level)
+            
+            # Draw boss health bar (full width, dramatic)
+            if self.boss_manager.current_boss and self.boss_manager.current_boss.alive:
+                self.draw_boss_hp_bar(surface, self.boss_manager.current_boss)
+            
+            # Draw minimap
+            self.draw_minimap(surface)
             
             # Draw upgrade screen if active
             if self.state == STATE_UPGRADE:
@@ -673,6 +728,218 @@ class Game:
         self.ui = UIManager(VIRTUAL_WIDTH, VIRTUAL_HEIGHT)
         
         print(f"Display mode: {'Fullscreen' if is_fullscreen else 'Windowed'} {self.screen_width}x{self.screen_height}")
+    
+    def draw_boss_hp_bar(self, surface, boss):
+        """Draw a dramatic full-width boss health bar at the top of the screen."""
+        bar_height = 22
+        bar_y = 100
+        margin = 200
+        bar_x = margin
+        bar_w = VIRTUAL_WIDTH - margin * 2
+        
+        # Boss name
+        name_text = boss.name.upper()
+        name_font = pygame.font.Font(None, 30)
+        name_surf = name_font.render(name_text, True, (200, 180, 140))
+        name_x = VIRTUAL_WIDTH // 2 - name_surf.get_width() // 2
+        name_shadow = name_font.render(name_text, True, (30, 10, 10))
+        surface.blit(name_shadow, (name_x + 2, bar_y - 30 + 2))
+        surface.blit(name_surf, (name_x, bar_y - 30))
+        
+        # Phase text
+        phase_text = f"PHASE {boss.current_phase}/{boss.phases}"
+        phase_surf = pygame.font.Font(None, 20).render(phase_text, True, (180, 160, 120))
+        surface.blit(phase_surf, (bar_x + bar_w - phase_surf.get_width(), bar_y - 22))
+        
+        # Background slot
+        bg_rect = pygame.Rect(bar_x - 2, bar_y - 2, bar_w + 4, bar_height + 4)
+        pygame.draw.rect(surface, (10, 8, 6), bg_rect, border_radius=3)
+        slot_rect = pygame.Rect(bar_x, bar_y, bar_w, bar_height)
+        pygame.draw.rect(surface, (30, 22, 18), slot_rect, border_radius=2)
+        
+        # HP fill
+        hp_pct = max(0, boss.hp / boss.max_hp)
+        fill_w = int(bar_w * hp_pct)
+        if fill_w > 0:
+            fill_rect = pygame.Rect(bar_x, bar_y, fill_w, bar_height)
+            if hp_pct > 0.6:
+                bar_color = (180, 140, 30)
+                hi_color = (230, 190, 60)
+            elif hp_pct > 0.3:
+                bar_color = (200, 100, 20)
+                hi_color = (240, 150, 40)
+            else:
+                bar_color = (180, 30, 30)
+                hi_color = (220, 60, 40)
+            
+            # Pulsing glow when HP is low
+            if hp_pct < 0.25:
+                pulse = (math.sin(pygame.time.get_ticks() / 150) + 1) / 2
+                bar_color = tuple(min(255, int(c + pulse * 60)) for c in bar_color)
+            
+            pygame.draw.rect(surface, bar_color, fill_rect, border_radius=2)
+            hi_rect = pygame.Rect(bar_x, bar_y, fill_w, bar_height // 2)
+            pygame.draw.rect(surface, hi_color, hi_rect, border_radius=2)
+            
+            # Segment lines for style
+            for seg_x in range(bar_x + 40, bar_x + fill_w, 40):
+                pygame.draw.line(surface, (0, 0, 0), (seg_x, bar_y), (seg_x, bar_y + bar_height), 1)
+        
+        # Ornamental border
+        pygame.draw.rect(surface, (120, 90, 50), bg_rect, 2, border_radius=3)
+        # Corner studs
+        for cx, cy in [(bar_x, bar_y), (bar_x + bar_w, bar_y + bar_height)]:
+            pygame.draw.circle(surface, (150, 110, 50), (cx, cy), 4)
+        for cx, cy in [(bar_x + bar_w, bar_y), (bar_x, bar_y + bar_height)]:
+            pygame.draw.circle(surface, (150, 110, 50), (cx, cy), 4)
+    
+    def draw_minimap(self, surface):
+        """Draw a minimap in the bottom-right corner."""
+        if not self.world or not self.player or not self.enemy_manager:
+            return
+        
+        mm_w, mm_h = 160, 120
+        mm_x = VIRTUAL_WIDTH - mm_w - 16
+        mm_y = VIRTUAL_HEIGHT - mm_h - 16
+        
+        mm_surf = pygame.Surface((mm_w, mm_h), pygame.SRCALPHA)
+        mm_surf.fill((0, 0, 0, 120))
+        pygame.draw.rect(mm_surf, (80, 70, 50, 160), (0, 0, mm_w, mm_h), 1)
+        
+        sx = mm_w / WORLD_WIDTH
+        sy = mm_h / WORLD_HEIGHT
+        
+        zone = self.world.get_current_zone()
+        if zone:
+            for wall in zone.walls:
+                rx = int(wall.x * sx)
+                ry = int(wall.y * sy)
+                rw = max(1, int(wall.width * sx))
+                rh = max(1, int(wall.height * sy))
+                pygame.draw.rect(mm_surf, (60, 55, 45, 180), (rx, ry, rw, rh))
+        
+        # Enemies
+        for e in self.enemy_manager.enemies:
+            ex = int(e.pos.x * sx)
+            ey = int(e.pos.y * sy)
+            c = (255, 200, 50, 200) if e.is_elite else (255, 60, 60, 180)
+            pygame.draw.circle(mm_surf, c, (ex, ey), 2 if not e.is_elite else 3)
+        
+        # Boss
+        if self.boss_manager.current_boss and self.boss_manager.current_boss.alive:
+            b = self.boss_manager.current_boss
+            bx = int(b.pos.x * sx)
+            by = int(b.pos.y * sy)
+            pulse = (math.sin(pygame.time.get_ticks() / 200) + 1) / 2
+            r = int(4 + pulse * 2)
+            pygame.draw.circle(mm_surf, (255, 30, 30, 220), (bx, by), r)
+            pygame.draw.circle(mm_surf, (255, 30, 30, 100), (bx, by), r + 3, 1)
+        
+        # Pickups
+        for p in self.pickups.pickups:
+            px = int(p.pos.x * sx)
+            py = int(p.pos.y * sy)
+            pcolor = (160, 80, 220, 180) if p.kind == "soul" else (255, 60, 60, 160) if p.kind == "health" else (220, 200, 60, 160)
+            pygame.draw.circle(mm_surf, pcolor, (px, py), 2)
+        
+        # Player dot
+        px = int(self.player.pos.x * sx)
+        py = int(self.player.pos.y * sy)
+        pygame.draw.circle(mm_surf, (80, 180, 255, 230), (px, py), 3)
+        if self.player.facing.length_squared() > 0:
+            fx = int((self.player.pos.x + self.player.facing.x * 60) * sx)
+            fy = int((self.player.pos.y + self.player.facing.y * 60) * sy)
+            pygame.draw.line(mm_surf, (80, 180, 255, 150), (px, py), (fx, fy), 1)
+        
+        surface.blit(mm_surf, (mm_x, mm_y))
+    
+    def draw_menu(self, surface):
+        """Draw animated main menu with ember particles."""
+        surface.fill(COLOR_BLACK)
+        
+        # Draw ember particles
+        for ember in self.menu_embers:
+            ex, ey, evx, evy, esize, ealpha, elife, emaxlife = ember
+            afrac = elife / emaxlife
+            a = int(ealpha * afrac)
+            color = (255, 140 + random.randint(0, 40), 30 + random.randint(0, 30))
+            if esize > 1.5:
+                gl = pygame.Surface((int(esize * 6), int(esize * 6)), pygame.SRCALPHA)
+                pygame.draw.circle(gl, (255, 100, 20, max(0, min(255, a // 4))), (int(esize * 3), int(esize * 3)), int(esize * 3))
+                surface.blit(gl, (int(ex - esize * 3), int(ey - esize * 3)), special_flags=pygame.BLEND_RGBA_ADD)
+            pygame.draw.circle(surface, color, (int(ex), int(ey)), max(1, int(esize)))
+        
+        # Bottom gradient
+        for i in range(200):
+            alpha = min(255, i)
+            y = VIRTUAL_HEIGHT - 200 + i
+            pygame.draw.line(surface, (0, 0, 0), (0, y), (VIRTUAL_WIDTH, y))
+        
+        # Animated title glow
+        time_ms = pygame.time.get_ticks()
+        title_glow_extra = int((math.sin(time_ms / 800) + 1) / 2 * 15)
+        self.ui.draw_glow_text(surface, "SOULFORGE",
+                              (VIRTUAL_WIDTH // 2, 260),
+                              self.ui.title_font, COLOR_GOLD, glow_size=4 + title_glow_extra // 10)
+        
+        draw_text(surface, "A Medieval Action Roguelite",
+                 (VIRTUAL_WIDTH // 2, 330), 26, (140, 130, 110), center=True)
+        
+        # Decorative line
+        line_w = 300
+        line_y = 350
+        pygame.draw.line(surface, (80, 65, 40), (VIRTUAL_WIDTH // 2 - line_w // 2, line_y),
+                        (VIRTUAL_WIDTH // 2 + line_w // 2, line_y), 1)
+        for ox in [-line_w // 2, line_w // 2]:
+            pygame.draw.circle(surface, COLOR_GOLD, (VIRTUAL_WIDTH // 2 + ox, line_y), 3)
+        pygame.draw.circle(surface, (150, 120, 60), (VIRTUAL_WIDTH // 2, line_y), 2)
+        
+        # Menu options with hover
+        mouse_pos_virtual = self.display.screen_to_virtual(pygame.mouse.get_pos())
+        options = [
+            ("START RUN", (VIRTUAL_WIDTH // 2, 430)),
+            ("QUIT", (VIRTUAL_WIDTH // 2, 500)),
+        ]
+        
+        for text, pos in options:
+            text_surface = self.ui.menu_font.render(text, True, COLOR_WHITE)
+            rect = text_surface.get_rect(center=pos)
+            hovered = rect.collidepoint(mouse_pos_virtual)
+            color = COLOR_GOLD if hovered else COLOR_WHITE
+            draw_text(surface, text, pos, 42, color, center=True, shadow=True)
+            if hovered:
+                uw = text_surface.get_width() + 20
+                pygame.draw.line(surface, COLOR_GOLD,
+                                (pos[0] - uw // 2, pos[1] + 24),
+                                (pos[0] + uw // 2, pos[1] + 24), 2)
+        
+        # Controls
+        controls = "WASD Move | Mouse Aim | LClick Attack | RClick Heavy | Space Dodge | F11 Fullscreen"
+        draw_text(surface, controls,
+                 (VIRTUAL_WIDTH // 2, VIRTUAL_HEIGHT - 40), 18, (80, 75, 65), center=True)
+    
+    def update_menu_embers(self, dt):
+        """Spawn and update ember particles for the menu."""
+        if random.random() < 0.3:
+            x = random.uniform(0, VIRTUAL_WIDTH)
+            y = VIRTUAL_HEIGHT + 10
+            vx = random.uniform(-15, 15)
+            vy = random.uniform(-80, -30)
+            size = random.uniform(1.5, 4.0)
+            alpha = random.randint(120, 200)
+            lifetime = random.uniform(4, 8)
+            self.menu_embers.append([x, y, vx, vy, size, alpha, lifetime, lifetime])
+        
+        new_embers = []
+        for ember in self.menu_embers:
+            ember[0] += ember[2] * dt
+            ember[1] += ember[3] * dt
+            ember[2] += random.uniform(-10, 10) * dt
+            ember[4] *= (1 - 0.05 * dt)
+            ember[6] -= dt
+            if ember[6] > 0 and ember[4] > 0.3:
+                new_embers.append(ember)
+        self.menu_embers = new_embers[-200:]
     
     def run(self):
         """Main game loop with error handling"""

@@ -553,6 +553,9 @@ class Enemy:
                 particles.emit_death_burst(self.pos, self.color, size=self.size, count=12)
                 # Blood splatter for satisfying death
                 particles.emit_blood_spray(self.pos, -knock_dir, count=15)
+                # Persistent blood pool on ground
+                pool_size = self.size * 0.6 if not self.is_elite else self.size * 0.9
+                particles.emit_blood_pool(self.pos, size=int(pool_size))
     
     def apply_elemental(self, element):
         """Apply elemental effect"""

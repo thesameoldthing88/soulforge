@@ -360,7 +360,12 @@ class ParticleSystem:
     """Global particle effect manager"""
     def __init__(self):
         self.particles = []
+        self.blood_pools = []
         self.hit_stops = []  # For hit pause effects
+        # Ambient particles
+        self.ambient_particles = []
+        self.ambient_timer = 0
+        self.ambient_zone = ZONE_FOREST
     
     def update(self, dt):
         """Update all particles"""
@@ -368,11 +373,68 @@ class ParticleSystem:
             particle.update(dt)
             if not particle.alive:
                 self.particles.remove(particle)
+        # Blood pools
+        for pool in self.blood_pools[:]:
+            pool.update(dt)
+            if not pool.alive:
+                self.blood_pools.remove(pool)
+        # Ambient particles
+        self.update_ambient(dt)
+    
+    def set_ambient_zone(self, zone_type):
+        """Set the ambient zone type for particle generation"""
+        self.ambient_zone = zone_type
+    
+    def update_ambient(self, dt):
+        """Spawn and update ambient particles"""
+        self.ambient_timer -= dt
+        if self.ambient_timer <= 0:
+            self.ambient_timer = random.uniform(0.15, 0.6)
+            # We need camera_offset to spawn offscreen - will be set by game loop
+            if hasattr(self, '_camera_offset') and self._camera_offset is not None:
+                cam = self._camera_offset
+                sw = getattr(self, '_surface_w', 1920)
+                sh = getattr(self, '_surface_h', 1080)
+                # Spawn at the top edge of visible area
+                x = cam.x + random.uniform(0, sw)
+                y = cam.y - 20
+                if self.ambient_zone == ZONE_FOREST:
+                    colors = [(120, 80, 30), (140, 100, 40), (60, 90, 40), (90, 60, 25)]
+                    p = AmbientParticle(Vector2(x, y), Vector2(random.uniform(-15, 15), random.uniform(20, 50)),
+                                        random.choice(colors), lifetime=random.uniform(4, 8),
+                                        size=random.randint(3, 6), zone_type="forest")
+                    self.ambient_particles.append(p)
+                elif self.ambient_zone == ZONE_KEEP:
+                    colors = [(130, 120, 100), (150, 140, 120), (110, 100, 80)]
+                    p = AmbientParticle(Vector2(x, y), Vector2(random.uniform(-5, 5), random.uniform(10, 30)),
+                                        random.choice(colors), lifetime=random.uniform(3, 6),
+                                        size=random.randint(1, 3), zone_type="keep")
+                    self.ambient_particles.append(p)
+                elif self.ambient_zone == ZONE_ABYSS:
+                    colors = [(140, 60, 200), (100, 40, 160), (180, 120, 220)]
+                    p = AmbientParticle(Vector2(x, y), Vector2(random.uniform(-10, 10), random.uniform(-20, 20)),
+                                        random.choice(colors), lifetime=random.uniform(2, 5),
+                                        size=random.randint(2, 4), zone_type="abyss")
+                    self.ambient_particles.append(p)
+        # Update ambient particles
+        for p in self.ambient_particles[:]:
+            p.update(dt)
+            if not p.alive:
+                self.ambient_particles.remove(p)
     
     def draw(self, surface, camera_offset):
-        """Draw all particles"""
+        """Draw blood pools first, then ambient, then regular particles"""
+        for pool in self.blood_pools:
+            pool.draw(surface, camera_offset)
+        for p in self.ambient_particles:
+            p.draw(surface, camera_offset)
         for particle in self.particles:
             particle.draw(surface, camera_offset)
+    
+    def draw_blood_pools_only(self, surface, camera_offset):
+        """Draw only blood pools (called beneath entities)"""
+        for pool in self.blood_pools:
+            pool.draw(surface, camera_offset)
     
     def emit_hit_sparks(self, pos, direction, color=None, intensity=1.0, is_critical=False):
         """Emit sparks on hit impact
@@ -492,9 +554,21 @@ class ParticleSystem:
             
             self.particles.append(SparkleParticle(pos, vel, color, lifetime, size))
     
+    def emit_footstep_dust(self, pos, direction):
+        """Small dust puff at player's feet while moving"""
+        offset = Vector2(random.uniform(-5, 5), random.uniform(2, 8))
+        vel = Vector2(random.uniform(-20, 20), random.uniform(-15, 5))
+        color = (90 + random.randint(0, 30), 80 + random.randint(0, 20), 60 + random.randint(0, 20))
+        self.particles.append(DustParticle(pos + offset, vel, color, random.uniform(0.15, 0.3), random.randint(2, 4)))
+    
+    def emit_blood_pool(self, pos, size=12):
+        """Spawn a persistent blood pool"""
+        self.blood_pools.append(BloodPool(pos, size))
+    
     def clear(self):
-        """Clear all particles"""
+        """Clear all particles and blood pools"""
         self.particles.clear()
+        self.blood_pools.clear()
 
 
 class SparkParticle(Particle):
@@ -681,6 +755,100 @@ class SparkleParticle(Particle):
             pygame.draw.line(surface, self.color, (x, y - self.size), (x, y + self.size), 2)
 
 
+class AmbientParticle(Particle):
+    """Gentle floating particle for zone atmosphere (leaves, dust, void motes)"""
+    def __init__(self, pos, velocity, color, lifetime, size, zone_type="forest"):
+        super().__init__(pos, velocity, color, lifetime, size)
+        self.zone_type = zone_type
+        self.phase = random.uniform(0, math.pi * 2)
+        self.sway_speed = random.uniform(1.5, 3.0)
+        self.sway_amp = random.uniform(10, 30)
+        self.rot = random.uniform(0, 360)
+        self.rot_speed = random.uniform(-60, 60)
+        self.base_x = pos.x
+
+    def update(self, dt):
+        self.lifetime -= dt
+        if self.lifetime <= 0:
+            self.alive = False
+            return
+        t = 1 - self.lifetime / self.max_lifetime
+        # Sway horizontally
+        self.pos.x = self.base_x + math.sin(pygame.time.get_ticks() / 1000 * self.sway_speed + self.phase) * self.sway_amp
+        self.pos.y += self.velocity.y * dt
+        self.rot += self.rot_speed * dt
+        # Gradually slow vertical drift
+        self.velocity.y *= (1 - 0.3 * dt)
+
+    def draw(self, surface, camera_offset):
+        x = int(self.pos.x - camera_offset.x)
+        y = int(self.pos.y - camera_offset.y)
+        sw = surface.get_width()
+        sh = surface.get_height()
+        if x < -40 or x > sw + 40 or y < -40 or y > sh + 40:
+            return
+        alpha = int(180 * (self.lifetime / self.max_lifetime))
+        if self.zone_type == "forest":
+            # Rotating leaf shape
+            s = self.size
+            pts = [(0, -s), (s * 0.8, s * 0.3), (0, s), (-s * 0.8, s * 0.3)]
+            rad = math.radians(self.rot)
+            rotated = []
+            for px, py in pts:
+                rx = px * math.cos(rad) - py * math.sin(rad)
+                ry = px * math.sin(rad) + py * math.cos(rad)
+                rotated.append((x + int(rx), y + int(ry)))
+            c = self.color[:3]
+            pygame.draw.polygon(surface, c, rotated)
+        elif self.zone_type == "keep":
+            # Dust mote
+            pygame.draw.circle(surface, self.color[:3], (x, y), self.size)
+            pygame.draw.circle(surface, (min(255, self.color[0]+40), min(255, self.color[1]+40), min(255, self.color[2]+40)), (x, y), max(1, self.size-1))
+        elif self.zone_type == "abyss":
+            # Glowing void mote
+            pygame.draw.circle(surface, (*self.color[:3], alpha // 3), (x, y), self.size + 3)
+            pygame.draw.circle(surface, (*self.color[:3],), (x, y), self.size)
+            pygame.draw.circle(surface, (255, 255, 255), (x, y), max(1, self.size - 2))
+
+
+class BloodPool:
+    """Persistent blood pool on the ground"""
+    def __init__(self, pos, size=12):
+        self.pos = Vector2(pos)
+        self.size = size
+        self.alpha = 180
+        self.lifetime = 15.0  # seconds before fully fading
+        self.max_lifetime = 15.0
+        self.alive = True
+        # Random shape offsets for natural look
+        rng = random.Random()
+        self.blobs = []
+        for _ in range(rng.randint(3, 6)):
+            ox = rng.uniform(-size * 0.4, size * 0.4)
+            oy = rng.uniform(-size * 0.3, size * 0.3)
+            r = rng.uniform(size * 0.3, size * 0.7)
+            self.blobs.append((ox, oy, r))
+
+    def update(self, dt):
+        self.lifetime -= dt
+        fade_start = 5.0
+        if self.lifetime < fade_start:
+            self.alpha = int(180 * (self.lifetime / fade_start))
+        if self.lifetime <= 0:
+            self.alive = False
+
+    def draw(self, surface, camera_offset):
+        x = int(self.pos.x - camera_offset.x)
+        y = int(self.pos.y - camera_offset.y)
+        if self.alpha <= 5:
+            return
+        for ox, oy, r in self.blobs:
+            dark_red = (100 + int(20 * (self.alpha / 180)),
+                        10 + int(5 * (self.alpha / 180)),
+                        10 + int(5 * (self.alpha / 180)))
+            pygame.draw.circle(surface, dark_red, (x + int(ox), y + int(oy)), int(r))
+
+
 class DamageNumber:
     """Floating damage number with style"""
     def __init__(self, value, pos, is_critical=False, is_heal=False):
@@ -763,6 +931,66 @@ class DamageNumber:
             crit_text = "CRIT!"
             crit_surf = pygame.font.Font(None, 20).render(crit_text, True, COLOR_RED)
             surface.blit(crit_surf, (x - crit_surf.get_width()//2, y - 25))
+
+
+class ScreenTransition:
+    """Handles fade-to-black and fade-from-black transitions between game states"""
+    STATE_IDLE = 0
+    STATE_FADE_OUT = 1
+    STATE_FADE_IN = 2
+
+    def __init__(self, duration=0.5):
+        self.state = self.STATE_IDLE
+        self.alpha = 0.0
+        self.duration = duration
+        self.timer = 0.0
+        self.pending_action = None
+        self._overlay = None
+
+    def _get_overlay(self, width=1920, height=1080):
+        if self._overlay is None or self._overlay.get_size() != (width, height):
+            self._overlay = pygame.Surface((width, height), pygame.SRCALPHA)
+        return self._overlay
+
+    def start_fade_out(self, callback, duration=None):
+        """Begin fading to black. When complete, call callback, then fade back in."""
+        self.state = self.STATE_FADE_OUT
+        self.timer = 0.0
+        self.alpha = 0.0
+        self.duration = duration or self.duration
+        self.pending_action = callback
+
+    def update(self, dt):
+        if self.state == self.STATE_IDLE:
+            return
+        self.timer += dt
+        t = min(1.0, self.timer / self.duration)
+        if self.state == self.STATE_FADE_OUT:
+            self.alpha = t
+            if t >= 1.0:
+                # Execute the pending action
+                if self.pending_action:
+                    self.pending_action()
+                    self.pending_action = None
+                self.state = self.STATE_FADE_IN
+                self.timer = 0.0
+        elif self.state == self.STATE_FADE_IN:
+            self.alpha = 1.0 - t
+            if t >= 1.0:
+                self.alpha = 0.0
+                self.state = self.STATE_IDLE
+
+    def draw(self, surface):
+        if self.state == self.STATE_IDLE or self.alpha <= 0.01:
+            return
+        overlay = self._get_overlay(surface.get_width(), surface.get_height())
+        a = int(255 * max(0.0, min(1.0, self.alpha)))
+        overlay.fill((0, 0, 0, a))
+        surface.blit(overlay, (0, 0))
+
+    @property
+    def is_transitioning(self):
+        return self.state != self.STATE_IDLE
 
 
 class HitStopManager:
