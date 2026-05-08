@@ -13,11 +13,15 @@ class UIManager:
         self.screen_width = screen_width
         self.screen_height = screen_height
         
-        # Fonts
+        # Fonts cached in __init__
         self.title_font = pygame.font.Font(None, 64)
         self.menu_font = pygame.font.Font(None, 48)
         self.normal_font = pygame.font.Font(None, 32)
         self.small_font = pygame.font.Font(None, 24)
+        self.souls_font = pygame.font.Font(None, 36)
+        self.level_font = pygame.font.Font(None, 24)
+        self.timer_font = pygame.font.Font(None, 38)
+        self.dodge_font = pygame.font.Font(None, 16)
         
         # UI State
         self.notifications = []
@@ -94,6 +98,7 @@ class UIManager:
     def draw_hud(self, surface, player, run_time, difficulty_level):
         """Draw in-game HUD"""
         # ---- Top-left status panel (HP + stamina) ----
+        # ---- Top-left status panel (HP + stamina) ----
         panel_x, panel_y = 16, 16
         panel_w, panel_h = 290, 78
         # Panel background with soft border
@@ -149,17 +154,16 @@ class UIManager:
 
         # Souls (large, glowing)
         souls_text = f"☠ {int(player.souls)}"
-        souls_font = pygame.font.Font(None, 36)
-        souls_surf = souls_font.render(souls_text, True, COLOR_GOLD)
+        souls_surf = self.souls_font.render(souls_text, True, COLOR_GOLD)
         sx = right_panel_x + right_panel_w - souls_surf.get_width() - 14
         sy = right_panel_y + 8
-        glow = souls_font.render(souls_text, True, (90, 60, 0))
+        glow = self.souls_font.render(souls_text, True, (90, 60, 0))
         surface.blit(glow, (sx + 2, sy + 2))
         surface.blit(souls_surf, (sx, sy))
 
         # Level + XP bar
         level_text = f"LV {player.level}"
-        lv_surf = pygame.font.Font(None, 24).render(level_text, True, COLOR_WHITE)
+        lv_surf = self.level_font.render(level_text, True, COLOR_WHITE)
         lv_x = right_panel_x + 14
         lv_y = right_panel_y + right_panel_h - 28
         surface.blit(lv_surf, (lv_x, lv_y))
@@ -181,8 +185,7 @@ class UIManager:
         minutes = int(run_time) // 60
         seconds = int(run_time) % 60
         timer_text = f"{minutes:02d}:{seconds:02d}"
-        timer_font = pygame.font.Font(None, 38)
-        timer_surf = timer_font.render(timer_text, True, COLOR_WHITE)
+        timer_surf = self.timer_font.render(timer_text, True, COLOR_WHITE)
         tw, th = timer_surf.get_width(), timer_surf.get_height()
         tc_x = self.screen_width // 2 - tw // 2 - 16
         tc_y = 12
@@ -191,7 +194,7 @@ class UIManager:
         pygame.draw.rect(tc_panel, (60, 50, 35, 220), tc_panel.get_rect(), 2, border_radius=4)
         surface.blit(tc_panel, (tc_x, tc_y))
         # Shadow + main text
-        shadow = timer_font.render(timer_text, True, (0, 0, 0))
+        shadow = self.timer_font.render(timer_text, True, (0, 0, 0))
         surface.blit(shadow, (self.screen_width // 2 - tw // 2 + 2, tc_y + 8 + 2))
         surface.blit(timer_surf, (self.screen_width // 2 - tw // 2, tc_y + 8))
 

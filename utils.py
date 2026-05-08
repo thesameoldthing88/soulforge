@@ -369,16 +369,17 @@ class ParticleSystem:
     
     def update(self, dt):
         """Update all particles"""
-        for particle in self.particles[:]:
+        for particle in self.particles:
             particle.update(dt)
-            if not particle.alive:
-                self.particles.remove(particle)
+        self.particles = [p for p in self.particles if p.alive]
         # Blood pools
-        for pool in self.blood_pools[:]:
+        for pool in self.blood_pools:
             pool.update(dt)
-            if not pool.alive:
-                self.blood_pools.remove(pool)
+        self.blood_pools = [p for p in self.blood_pools if p.alive]
         # Ambient particles
+        for p in self.ambient_particles:
+            p.update(dt)
+        self.ambient_particles = [p for p in self.ambient_particles if p.alive]
         self.update_ambient(dt)
     
     def set_ambient_zone(self, zone_type):
@@ -416,6 +417,9 @@ class ParticleSystem:
                                         random.choice(colors), lifetime=random.uniform(2, 5),
                                         size=random.randint(2, 4), zone_type="abyss")
                     self.ambient_particles.append(p)
+        # Cap ambient particles for performance
+        if len(self.ambient_particles) > 60:
+            self.ambient_particles = self.ambient_particles[-60:]
         # Update ambient particles
         for p in self.ambient_particles[:]:
             p.update(dt)
@@ -423,18 +427,30 @@ class ParticleSystem:
                 self.ambient_particles.remove(p)
     
     def draw(self, surface, camera_offset):
-        """Draw blood pools first, then ambient, then regular particles"""
+        sw = surface.get_width()
+        sh = surface.get_height()
         for pool in self.blood_pools:
-            pool.draw(surface, camera_offset)
+            sx = int(pool.pos.x - camera_offset.x)
+            sy = int(pool.pos.y - camera_offset.y)
+            if -40 < sx < sw + 40 and -40 < sy < sh + 40:
+                pool.draw(surface, camera_offset)
         for p in self.ambient_particles:
-            p.draw(surface, camera_offset)
+            sx = int(p.pos.x - camera_offset.x)
+            sy = int(p.pos.y - camera_offset.y)
+            if -40 < sx < sw + 40 and -40 < sy < sh + 40:
+                p.draw(surface, camera_offset)
         for particle in self.particles:
             particle.draw(surface, camera_offset)
     
     def draw_blood_pools_only(self, surface, camera_offset):
         """Draw only blood pools (called beneath entities)"""
+        sw = surface.get_width()
+        sh = surface.get_height()
         for pool in self.blood_pools:
-            pool.draw(surface, camera_offset)
+            sx = int(pool.pos.x - camera_offset.x)
+            sy = int(pool.pos.y - camera_offset.y)
+            if -40 < sx < sw + 40 and -40 < sy < sh + 40:
+                pool.draw(surface, camera_offset)
     
     def emit_hit_sparks(self, pos, direction, color=None, intensity=1.0, is_critical=False):
         """Emit sparks on hit impact
@@ -487,6 +503,9 @@ class ParticleSystem:
     
     def emit_death_burst(self, pos, color, size=60, count=15):
         """Explosion of particles on enemy death"""
+        # Cap total particles
+        if len(self.particles) > 400:
+            count = min(count, 6)
         for i in range(count):
             angle = (360 / count) * i + random.uniform(-10, 10)
             rad = math.radians(angle)
@@ -556,6 +575,8 @@ class ParticleSystem:
     
     def emit_footstep_dust(self, pos, direction):
         """Small dust puff at player's feet while moving"""
+        if len(self.particles) > 300:
+            return
         offset = Vector2(random.uniform(-5, 5), random.uniform(2, 8))
         vel = Vector2(random.uniform(-20, 20), random.uniform(-15, 5))
         color = (90 + random.randint(0, 30), 80 + random.randint(0, 20), 60 + random.randint(0, 20))
@@ -563,6 +584,9 @@ class ParticleSystem:
     
     def emit_blood_pool(self, pos, size=12):
         """Spawn a persistent blood pool"""
+        # Cap at 50 blood pools for performance
+        if len(self.blood_pools) >= 50:
+            self.blood_pools.pop(0)
         self.blood_pools.append(BloodPool(pos, size))
     
     def clear(self):

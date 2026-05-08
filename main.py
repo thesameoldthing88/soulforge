@@ -198,6 +198,8 @@ class Game:
         self.boss_manager = None
         self.particles.clear()
         self.damage_numbers.clear()
+        self.pickups.clear()
+        self.footstep_timer = 0
     
     def update(self, dt):
         """Main update loop"""
@@ -228,11 +230,10 @@ class Game:
         self.particles.update(dt)  # Always update particles
         self.shake.update(dt)  # Always update shake decay
         
-        # Update damage numbers
-        for dn in self.damage_numbers[:]:
+        # Update damage numbers (use list comprehension for O(n) removal)
+        for dn in self.damage_numbers:
             dn.update(dt)
-            if not dn.alive:
-                self.damage_numbers.remove(dn)
+        self.damage_numbers = [dn for dn in self.damage_numbers if dn.alive]
         
         # Skip game logic if frozen (except continuing animations)
         if game_dt <= 0:
@@ -508,6 +509,13 @@ class Game:
             import traceback
             traceback.print_exc()
     
+    # Lighting surface cache (rebuilt only when player moves significantly)
+    _light_cache = None
+    _light_cache_player_pos = None
+    _light_cache_zone = None
+    _light_cache_frame = 0
+    _LIGHT_CACHE_INTERVAL = 2  # rebuild every N frames
+
     def draw_lighting_to_surface(self, surface):
         """Atmospheric darkness mask with light cutouts and a subtle vignette."""
         if not self.player:
@@ -523,59 +531,54 @@ class Game:
         else:
             tint, base_alpha = (8, 14, 10), 130
 
-        darkness = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
-        darkness.fill((*tint, base_alpha))
-
-        # Helper: punch a soft circular light into the darkness (lower alpha = more light)
-        def punch_light(cx, cy, radius, falloff=0.65, light_tint=None):
-            steps = 18
-            for i in range(steps, 0, -1):
-                r = int(radius * i / steps)
-                if r <= 0:
-                    continue
-                # Alpha goes from base_alpha at the rim to ~0 at the center
-                t = (i / steps) ** falloff
-                alpha = int(base_alpha * t)
-                color = light_tint if light_tint is not None else (*tint, alpha)
-                if light_tint is not None:
-                    color = (*light_tint[:3], alpha)
-                pygame.draw.circle(darkness, color, (cx, cy), r)
-
-        # Player light
         player_screen_x = int(self.player.pos.x - self.camera_offset.x)
         player_screen_y = int(self.player.pos.y - self.camera_offset.y)
-        # Use BLEND_RGBA_MIN to "carve" alpha down to zero at the bright center
-        torch = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
-        torch_radius = 320
-        for i in range(20, 0, -1):
-            r = int(torch_radius * i / 20)
-            a = int(base_alpha * (i / 20) ** 1.3)
-            pygame.draw.circle(torch, (0, 0, 0, a), (player_screen_x, player_screen_y), r)
-        darkness.blit(torch, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
 
-        # Forward-facing cone — slightly extends sight in the aim direction
-        if self.player.facing.length_squared() > 0:
-            facing_angle = math.degrees(math.atan2(self.player.facing.y, self.player.facing.x))
-            cone_length = 260
-            cone_half = 28
-            pts = [(player_screen_x, player_screen_y)]
-            for ao in (-cone_half, -cone_half / 2, 0, cone_half / 2, cone_half):
-                a = math.radians(facing_angle + ao)
-                pts.append((player_screen_x + math.cos(a) * cone_length,
-                            player_screen_y + math.sin(a) * cone_length))
-            cone_surf = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
-            pygame.draw.polygon(cone_surf, (0, 0, 0, base_alpha // 2),
-                                [(int(p[0]), int(p[1])) for p in pts])
-            # Soften the cone edge
-            try:
-                cone_surf = pygame.transform.smoothscale(
-                    pygame.transform.smoothscale(cone_surf, (VIRTUAL_WIDTH // 4, VIRTUAL_HEIGHT // 4)),
-                    (VIRTUAL_WIDTH, VIRTUAL_HEIGHT))
-            except Exception:
-                pass
-            darkness.blit(cone_surf, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        # Cache key: player screen position rounded to 8px + zone
+        cache_key = ((player_screen_x // 8) * 8, (player_screen_y // 8) * 8, zone_type)
+        Game._light_cache_frame += 1
 
-        # Boss eerie red glow (additive on top of darkness)
+        if (Game._light_cache != cache_key
+            or Game._light_cache is None
+            or Game._light_cache_frame % Game._LIGHT_CACHE_INTERVAL == 0):
+
+            darkness = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
+            darkness.fill((*tint, base_alpha))
+
+            # Player torch light — carve alpha with BLEND_RGBA_MIN
+            torch = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
+            torch_radius = 320
+            for i in range(20, 0, -1):
+                r = int(torch_radius * i / 20)
+                a = int(base_alpha * (i / 20) ** 1.3)
+                pygame.draw.circle(torch, (0, 0, 0, a), (player_screen_x, player_screen_y), r)
+            darkness.blit(torch, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+
+            # Forward-facing cone
+            if self.player.facing.length_squared() > 0:
+                facing_angle = math.degrees(math.atan2(self.player.facing.y, self.player.facing.x))
+                cone_length = 260
+                cone_half = 28
+                pts = [(player_screen_x, player_screen_y)]
+                for ao in (-cone_half, -cone_half / 2, 0, cone_half / 2, cone_half):
+                    a = math.radians(facing_angle + ao)
+                    pts.append((player_screen_x + math.cos(a) * cone_length,
+                                player_screen_y + math.sin(a) * cone_length))
+                cone_surf = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
+                pygame.draw.polygon(cone_surf, (0, 0, 0, base_alpha // 2),
+                                    [(int(p[0]), int(p[1])) for p in pts])
+                try:
+                    cone_surf = pygame.transform.smoothscale(
+                        pygame.transform.smoothscale(cone_surf, (VIRTUAL_WIDTH // 4, VIRTUAL_HEIGHT // 4)),
+                        (VIRTUAL_WIDTH, VIRTUAL_HEIGHT))
+                except Exception:
+                    pass
+                darkness.blit(cone_surf, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+
+            Game._light_cache = cache_key
+            Game._light_cache_darkness = darkness
+        
+        # Boss eerie red glow (additive, must be realtime)
         if self.boss_manager and self.boss_manager.current_boss and self.boss_manager.current_boss.alive:
             boss = self.boss_manager.current_boss
             bx = int(boss.pos.x - self.camera_offset.x)
@@ -586,10 +589,10 @@ class Game:
                 pygame.draw.circle(glow, (160, 30, 30, 14), (bx, by), r)
             surface.blit(glow, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
 
-        # Apply darkness as standard alpha blend
-        surface.blit(darkness, (0, 0))
+        # Blit cached darkness
+        surface.blit(Game._light_cache_darkness, (0, 0))
 
-        # Subtle vignette — pre-rendered once. Concentric rings, darker at edges.
+        # Cached vignette
         if not hasattr(self, "_vignette_cache") or self._vignette_cache_size != (VIRTUAL_WIDTH, VIRTUAL_HEIGHT):
             vig = pygame.Surface((VIRTUAL_WIDTH, VIRTUAL_HEIGHT), pygame.SRCALPHA)
             cx, cy = VIRTUAL_WIDTH // 2, VIRTUAL_HEIGHT // 2
@@ -597,7 +600,6 @@ class Game:
             steps = 40
             ring_w = max(2, max_r // steps + 2)
             for i in range(steps):
-                # Inner edge of vignette starts ~55% out; alpha ramps up to corners
                 t = i / (steps - 1)
                 r = int(max_r * (0.55 + 0.45 * t))
                 alpha = int((t ** 2) * 140)

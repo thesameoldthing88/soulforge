@@ -817,28 +817,27 @@ class EnemyManager:
         self.update_projectiles(dt, player)
         
         # Update floating texts
-        for text in self.floating_texts[:]:
+        for text in self.floating_texts:
             text.update(dt)
-            if not text.alive:
-                self.floating_texts.remove(text)
+        self.floating_texts = [t for t in self.floating_texts if t.alive]
     
     def update_projectiles(self, dt, player):
         """Update enemy projectiles"""
-        for proj in self.projectiles[:]:
+        new_projectiles = []
+        for proj in self.projectiles:
             proj["pos"] += proj["vel"] * dt
             proj["lifetime"] -= dt
             
             # Check collision with player
             if distance(proj["pos"], player.pos) < player.size//2 + proj["size"]:
                 player.take_damage(proj["damage"])
-                if proj in self.projectiles:
-                    self.projectiles.remove(proj)
-                continue
+                continue  # Remove on hit
             
-            # Remove if expired
-            if proj["lifetime"] <= 0:
-                if proj in self.projectiles:
-                    self.projectiles.remove(proj)
+            # Keep if still alive and on screen
+            if proj["lifetime"] > 0:
+                new_projectiles.append(proj)
+        
+        self.projectiles = new_projectiles
     
     def handle_spawning(self, dt, player, world, run_time):
         """Handle enemy spawning based on difficulty"""
